@@ -1,12 +1,14 @@
 {
-  "version": "1.0.7",
-  "versionCode": 8,
-  "apkUrl": "https://github.com/dwicao/WBoard/releases/download/v1.0.7/WBoard-v1.0.7-release.apk",
+  "version": "1.0.8",
+  "versionCode": 9,
+  "apkUrl": "https://github.com/dwicao/WBoard/releases/download/v1.0.8/WBoard-v1.0.8-release.apk",
   "sizeBytes": 0,
   "sha256": "",
-  "releasedAt": "2026-11-28",
+  "releasedAt": "2026-12-10",
   "notes": [
-    "Fix text prediction not appearing in v1.0.6 (AAPT2 stripped .gz suffix from id_unigrams.tsv.gz so AssetManager couldn't open it)",
-    "Kamus 58.597 kata Indonesia (formal KBBI, informal, gaul, chat), 143 singkatan & 351 bigram kini langsung termuat penuh"
+    "Enter kontekstual: tombol Enter kini berlabel Cari/Buka dan benar-benar melakukan pencarian/Go di search bar (mis. Shopee) alih-alih membuat newline; di chatbox multiline tetap newline, dan di field tanpa IME action Enter dikirim sebagai key event KEYCODE_ENTER",
+    "Prediksi lebih pintar: completion kata yang sedang diketik kini diranking pakai konteks bigram kata sebelumnya, next-word memahami singkatan (yg->yang) & imbuhan (-nya), typo 2 edit pada kata panjang masuk saran tanpa auto-commit, kata tak dikenal dapat chip verbatim persis seperti diketik",
+    "Autocorrect auto-commit kini otomatis nonaktif di field Cari/Go/custom-action: query, nama produk & URL selalu verbatim (saran tetap bisa diketuk)",
+    "Korpus diperluas: 508 bigram & 152 singkatan Indonesia (formulir, chat, e-commerce)"
   ]
 }

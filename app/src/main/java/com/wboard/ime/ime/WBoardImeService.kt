@@ -667,21 +667,46 @@ class WBoardImeService : InputMethodService(),
     }
 
     private fun handleEnter(ic: InputConnection) {
+        // Commit the composing word verbatim first (never autocorrected:
+        // searches/URLs/message sends must use exactly what was typed).
         commitComposingRaw()
         val info = currentInputEditorInfo
-        val action = (info?.imeOptions ?: 0) and EditorInfo.IME_MASK_ACTION
-        val isMultiLine = ((info?.inputType ?: 0) and InputType.TYPE_TEXT_FLAG_MULTI_LINE) != 0
-        val noEnterAction = ((info?.imeOptions ?: 0) and EditorInfo.IME_FLAG_NO_ENTER_ACTION) != 0
+        val resolved = EnterActionResolver.resolve(
+            imeOptions = info?.imeOptions ?: 0,
+            inputType = info?.inputType ?: InputType.TYPE_CLASS_TEXT,
+            customActionId = info?.actionId ?: 0,
+            customActionLabel = info?.actionLabel?.toString()
+        )
 
-        if (!isMultiLine && !noEnterAction && action in HANDLED_IME_ACTIONS) {
-            ic.performEditorAction(action)
-        } else {
-            ic.commitText("\n", 1)
-            previousWord = null
-            updateAutoCapitalization()
-            refreshKeyboardView()
+        when (resolved.mode) {
+            EnterActionResolver.Mode.EDITOR_ACTION -> {
+                // Field asked for a real action (search/go/send/next/...).
+                // If the app declines it, fall back to a KEYCODE_ENTER key
+                // event for apps that only listen to key events; a newline
+                // is never inserted here.
+                if (!ic.performEditorAction(resolved.actionId)) {
+                    sendEnterKeyEvent(ic)
+                }
+                previousWord = null
+            }
+            EnterActionResolver.Mode.ENTER_KEY_EVENT -> {
+                // Single-line field with no declared action (common in
+                // app search bars): let the editor/app handle Enter itself.
+                sendEnterKeyEvent(ic)
+            }
+            EnterActionResolver.Mode.NEWLINE -> {
+                ic.commitText("\n", 1)
+                previousWord = null
+                updateAutoCapitalization()
+                refreshKeyboardView()
+            }
         }
         refreshSuggestions()
+    }
+
+    private fun sendEnterKeyEvent(ic: InputConnection) {
+        ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER))
+        ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
     }
 
     private fun handleShiftTap() {
@@ -761,7 +786,11 @@ class WBoardImeService : InputMethodService(),
             lastAutoCommitCandidate = null
             return
         }
-        if (!predictionEngine.isLoaded) return
+        if (!predictionEngine.isLoaded) {
+            strip.setSuggestions(emptyList())
+            lastAutoCommitCandidate = null
+            return
+        }
 
         val res = predictionEngine.suggest(
             composing = composingWord.toString(),
@@ -807,27 +836,21 @@ class WBoardImeService : InputMethodService(),
         }
     }
 
-    private fun resolveEnterLabel(info: EditorInfo?): String {
-        val action = (info?.imeOptions ?: 0) and EditorInfo.IME_MASK_ACTION
-        return when (action) {
-            EditorInfo.IME_ACTION_SEARCH -> "Cari"
-            EditorInfo.IME_ACTION_SEND -> "Kirim"
-            EditorInfo.IME_ACTION_NEXT -> "Lanjut"
-            EditorInfo.IME_ACTION_DONE -> "Selesai"
-            EditorInfo.IME_ACTION_GO -> "Buka"
-            else -> "↵"
-        }
-    }
+    /**
+     * Enter key caption, resolved by the same [EnterActionResolver] that
+     * decides what Enter actually does — so the key never promises "Cari"
+     * while inserting a newline (or vice versa).
+     */
+    private fun resolveEnterLabel(info: EditorInfo?): String =
+        EnterActionResolver.resolve(
+            imeOptions = info?.imeOptions ?: 0,
+            inputType = info?.inputType ?: InputType.TYPE_CLASS_TEXT,
+            customActionId = info?.actionId ?: 0,
+            customActionLabel = info?.actionLabel?.toString()
+        ).label
 
     companion object {
         private const val TAG = "WBoardImeService"
         private const val DOUBLE_TAP_WINDOW_MS = 380L
-        private val HANDLED_IME_ACTIONS = setOf(
-            EditorInfo.IME_ACTION_GO,
-            EditorInfo.IME_ACTION_SEARCH,
-            EditorInfo.IME_ACTION_SEND,
-            EditorInfo.IME_ACTION_NEXT,
-            EditorInfo.IME_ACTION_DONE
-        )
     }
 }

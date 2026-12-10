@@ -116,6 +116,95 @@ class IndonesianPredictionEngineTest {
     }
 
     @Test
+    fun bigramContextBoostsPrefixCompletion() {
+        val mini = IndonesianPredictionEngine().apply {
+            loadFromStreams(
+                """
+                kamu	9000
+                kalau	8000
+                kata	7000
+                kasih	4000
+                terima	9000
+                """.trimIndent().byteInputStream(),
+                "terima	kasih	900\n".byteInputStream(),
+                "".byteInputStream()
+            )
+        }
+        // Without context the most frequent ka-word wins...
+        assertEquals("kamu", mini.suggest("ka", previousWord = null).suggestions[0].text)
+        // ...but after "terima" the bigram follower "kasih" is boosted first.
+        val withContext = mini.suggest("ka", previousWord = "terima")
+        assertEquals("kasih", withContext.suggestions[0].text)
+    }
+
+    @Test
+    fun nextWord_normalizesShorthandAndCliticPreviousWord() {
+        val mini = IndonesianPredictionEngine().apply {
+            loadFromStreams(
+                """
+                yang	9000
+                sekarang	8000
+                sekali	7000
+                rumah	8000
+                besar	9000
+                baru	8500
+                """.trimIndent().byteInputStream(),
+                """
+                yang	sekarang	900
+                yang	sekali	800
+                rumah	besar	900
+                rumah	baru	800
+                """.trimIndent().byteInputStream(),
+                "yg	yang\n".byteInputStream()
+            )
+        }
+        // "yg" expands to "yang" before bigram lookup.
+        val afterShorthand = mini.suggest("", previousWord = "yg")
+        assertEquals("sekarang", afterShorthand.suggestions[0].text)
+        assertEquals("sekali", afterShorthand.suggestions[1].text)
+        // "rumahnya" strips the -nya clitic to its stem "rumah".
+        val afterClitic = mini.suggest("", previousWord = "rumahnya")
+        assertEquals("besar", afterClitic.suggestions[0].text)
+    }
+
+    @Test
+    fun fuzzy_longWordTwoEdits_suggestsButDoesNotAutoCommit() {
+        val mini = IndonesianPredictionEngine().apply {
+            loadFromStreams(
+                """
+                pembangunan	9000
+                rumah	8000
+                sekali	7000
+                """.trimIndent().byteInputStream(),
+                "".byteInputStream(),
+                "".byteInputStream()
+            )
+        }
+        // "pembngunn" is two insertions away from "pembangunan".
+        val res = mini.suggest("pembngunn", previousWord = null, enableAutocorrect = true)
+        assertTrue(res.suggestions.any { it.text == "pembangunan" })
+        assertNull(res.autoCommitCandidate)
+    }
+
+    @Test
+    fun unknownWord_verbatimChipKeepsTypedText() {
+        // Autocorrect disabled (e.g. search field): an unknown word still
+        // gets a verbatim chip and is never auto-committed to a correction.
+        val searchRes = engine.suggest(
+            "sneakers", previousWord = null, enableAutocorrect = false
+        )
+        assertNull(searchRes.autoCommitCandidate)
+        assertTrue(
+            searchRes.suggestions.any { it.text == "sneakers" && it.isVerbatim }
+        )
+
+        // Gibberish far from every dictionary word also surfaces verbatim.
+        val gibberish = engine.suggest("zxqw", previousWord = null, enableAutocorrect = true)
+        assertNull(gibberish.autoCommitCandidate)
+        assertTrue(gibberish.suggestions.any { it.text == "zxqw" && it.isVerbatim })
+    }
+
+    @Test
     fun bundledFullIndonesianCorpus_loadsAndPredictsFormalGaulAndShorthands() {
         val dictDir = listOf(
             File("src/main/assets/dict"),
@@ -142,5 +231,8 @@ class IndonesianPredictionEngineTest {
         assertEquals("santuy", fullEngine.suggest("santu", null).suggestions.first().text)
         assertEquals("alhamdulillah", fullEngine.suggest("alhmdlh", null).autoCommitCandidate)
         assertEquals("yang", fullEngine.suggest("yg", null).autoCommitCandidate)
+        assertEquals("nggak", fullEngine.suggest("gk", null).autoCommitCandidate)
+        // Expanded bigram corpus: "sudah" + "sampai" is the top follower.
+        assertEquals("sampai", fullEngine.suggest("", "sudah").suggestions.first().text)
     }
 }

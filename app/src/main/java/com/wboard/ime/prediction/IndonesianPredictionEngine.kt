@@ -11,7 +11,11 @@ import kotlin.math.min
  * High-speed, low-memory, 100% on-device Indonesian text prediction engine.
  * Supports:
  * - Compact array-backed Trie with Best-First Top-K prefix retrieval across 58k+ words
- * - Next-word bigram prediction (formal + informal/gaul)
+ * - Next-word bigram prediction (formal + informal/gaul), also used to rank
+ *   prefix completions of the word currently being typed (e.g. after
+ *   "terima" the prefix "ka" ranks "kasih" first), with the previous word
+ *   normalized through shorthand expansion and clitic stripping
+ *   ("yg" -> "yang", "rumahnya" -> "rumah") before bigram lookup
  * - Dynamic Indonesian clitic/suffix completion (-nya, -ku, -mu, -lah, -kah, -pun, -kan)
  * - Indonesian shorthand expansion (e.g., yg -> yang, tdk -> tidak, gmn -> gimana)
  * - QWERTY-proximity weighted Damerau-Levenshtein autocorrect over high-frequency lexicon
@@ -253,12 +257,19 @@ class IndonesianPredictionEngine {
             }
         }
 
+        // Bigram followers of the previous word boost both prefix
+        // completions and fuzzy corrections below.
+        val followerFreq = followerFreqFor(previousWord)
+
         // 2. Best-First Top-K prefix completions from Trie
         val exactKnown = lexicon.containsKey(lower) || userWords.containsKey(lower)
-        val prefixCandidates = collectPrefixBestFirst(lower, limit = 16)
+        val prefixCandidates = collectPrefixBestFirst(lower, limit = 48)
             .sortedWith(
                 compareByDescending<WordEntry> { it.word == lower }
-                    .thenByDescending { effectiveFreq(it.word, it.freq) }
+                    .thenByDescending {
+                        effectiveFreq(it.word, it.freq) +
+                            (followerFreq[it.word] ?: 0) * BIGRAM_BOOST_MULTIPLIER
+                    }
             )
 
         for (entry in prefixCandidates) {
@@ -286,7 +297,7 @@ class IndonesianPredictionEngine {
         // 4. Fuzzy typo correction if no exact word match
         var fuzzyBest: String? = null
         if (!exactKnown && !hasCliticCandidate && shorthandTarget == null && lower.length >= 2) {
-            val fuzzyMatches = findFuzzyMatches(lower, limit = maxResults)
+            val fuzzyMatches = findFuzzyMatches(lower, limit = maxResults, followerFreq = followerFreq)
             if (fuzzyMatches.isNotEmpty()) {
                 val topFuzzy = applyCase(fuzzyMatches.first().first, trimmed)
                 if (enableAutocorrect &&
@@ -316,10 +327,18 @@ class IndonesianPredictionEngine {
             else -> null
         }
 
-        if (autoCommit != null &&
-            !exactKnown &&
-            suggestions.none { it.text.equals(trimmed, ignoreCase = true) }
-        ) {
+        // Keep the verbatim typed word reachable as a chip whenever it is
+        // not a known word and autocorrect is about to replace it (or is
+        // disabled entirely, e.g. search fields), and whenever no candidate
+        // matched at all (unknown names/brands/queries). Space/Enter still
+        // commit the typed text verbatim in those cases.
+        val keepVerbatim = !exactKnown && trimmed.length >= 2 &&
+            suggestions.none { it.text.equals(trimmed, ignoreCase = true) } && (
+            autoCommit != null ||
+                (!enableAutocorrect && prefixCandidates.isEmpty()) ||
+                suggestions.isEmpty()
+            )
+        if (keepVerbatim) {
             if (suggestions.size < maxResults) {
                 suggestions.add(Suggestion(trimmed, isVerbatim = true))
             } else if (suggestions.size >= 2) {
@@ -331,23 +350,18 @@ class IndonesianPredictionEngine {
     }
 
     private fun suggestNextWord(previousWord: String?, maxResults: Int): PredictionResult {
-        val prev = previousWord?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+        val hasPrev = !previousWord.isNullOrBlank()
         val result = ArrayList<Suggestion>(maxResults)
         val seen = HashSet<String>(maxResults * 2)
 
-        if (prev != null) {
-            val followers = bigrams[prev]
-            if (followers != null) {
-                for (entry in followers) {
-                    if (result.size >= maxResults) break
-                    if (seen.add(entry.word)) {
-                        result.add(Suggestion(entry.word))
-                    }
-                }
+        for ((word, _) in followerFreqFor(previousWord).entries.sortedByDescending { it.value }) {
+            if (result.size >= maxResults) break
+            if (seen.add(word)) {
+                result.add(Suggestion(word))
             }
         }
 
-        val fallbacks = if (prev == null) DEFAULT_STARTERS else DEFAULT_CONNECTORS
+        val fallbacks = if (hasPrev) DEFAULT_CONNECTORS else DEFAULT_STARTERS
         for (word in fallbacks) {
             if (result.size >= maxResults) break
             if (seen.add(word)) {
@@ -356,6 +370,43 @@ class IndonesianPredictionEngine {
         }
 
         return PredictionResult(result, autoCommitCandidate = null)
+    }
+
+    /**
+     * Bigram followers for [previousWord], merging every normalized form of
+     * it: the word itself, its shorthand expansion ("tdk" -> "tidak"), and
+     * its clitic-stem ("rumahnya" -> "rumah") when that stem has bigrams.
+     * Frequencies merge by max so a follower suggested via any form wins.
+     */
+    private fun followerFreqFor(previousWord: String?): Map<String, Int> {
+        val prev = previousWord?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+            ?: return emptyMap()
+
+        val forms = ArrayList<String>(3)
+        forms.add(prev)
+        shorthands[prev]?.let { expanded ->
+            if (expanded != prev) forms.add(expanded)
+        }
+        for (suffix in INDONESIAN_CLITICS) {
+            if (prev.length > suffix.length + 2 && prev.endsWith(suffix)) {
+                val stem = prev.dropLast(suffix.length)
+                if (bigrams.containsKey(stem)) {
+                    forms.add(stem)
+                    break
+                }
+            }
+        }
+
+        val out = HashMap<String, Int>()
+        for (form in forms) {
+            bigrams[form]?.forEach { entry ->
+                val existing = out[entry.word]
+                if (existing == null || entry.freq > existing) {
+                    out[entry.word] = entry.freq
+                }
+            }
+        }
+        return out
     }
 
     private fun clearBase() {
@@ -448,23 +499,36 @@ class IndonesianPredictionEngine {
         return out
     }
 
-    private fun findFuzzyMatches(query: String, limit: Int): List<Pair<String, Double>> {
+    private fun findFuzzyMatches(
+        query: String,
+        limit: Int,
+        followerFreq: Map<String, Int> = emptyMap()
+    ): List<Pair<String, Double>> {
         val len = query.length
-        val maxWeightedDist = if (len <= 3) 1.05 else 1.65
+        // Longer words tolerate two weighted edits as *suggestions*; the
+        // stricter AUTO_COMMIT_MAX_DIST still guards what Space commits.
+        val maxWeightedDist = when {
+            len <= 3 -> 1.05
+            len <= 5 -> 1.65
+            else -> 2.2
+        }
         val scored = ArrayList<Triple<String, Double, Double>>(8)
 
-        for (targetLen in maxOf(2, len - 1)..(len + 1)) {
+        val minTargetLen = if (len >= 6) maxOf(2, len - 2) else maxOf(2, len - 1)
+        val maxTargetLen = if (len >= 6) len + 2 else len + 1
+        for (targetLen in minTargetLen..maxTargetLen) {
             val bucket = wordsByLength[targetLen] ?: continue
             for (i in 0 until bucket.size) {
                 val entry = bucket[i]
-                if (abs(entry.word.length - len) > 1) continue
+                if (abs(entry.word.length - len) > 2) continue
                 if (len >= 3 && entry.word[0] != query[0] && entry.word[1] != query[1] && entry.word[0] != query[1]) {
                     continue
                 }
                 val dist = weightedDamerauLevenshtein(query, entry.word, maxWeightedDist)
                 if (dist <= maxWeightedDist) {
-                    val freqScore = effectiveFreq(entry.word, entry.freq).toDouble()
-                    val rankScore = freqScore / (1.0 + dist * 4.5)
+                    val boostedFreq = effectiveFreq(entry.word, entry.freq) +
+                        (followerFreq[entry.word] ?: 0) * BIGRAM_BOOST_MULTIPLIER
+                    val rankScore = boostedFreq.toDouble() / (1.0 + dist * 4.5)
                     scored.add(Triple(entry.word, dist, rankScore))
                 }
             }
@@ -480,7 +544,8 @@ class IndonesianPredictionEngine {
         private const val BASE_USER_FREQ = 650
         private const val FUZZY_MIN_FREQ = 300
         private const val AUTO_COMMIT_MAX_DIST = 1.15
-        private const val MAX_BEST_FIRST_VISITS = 160
+        private const val MAX_BEST_FIRST_VISITS = 1200
+        private const val BIGRAM_BOOST_MULTIPLIER = 6
 
         private val INDONESIAN_CLITICS = listOf("nya", "ku", "mu", "lah", "kah", "pun", "kan")
         private val DEFAULT_STARTERS = listOf("saya", "selamat", "halo")

@@ -54,8 +54,20 @@ object PrivacyGuard {
                 variation == InputType.TYPE_TEXT_VARIATION_FILTER
             )
 
+        // Search / Go / custom-labelled action fields take the typed text
+        // verbatim (product names, brands, URLs): keep completions on tap,
+        // but never auto-commit a correction or shorthand expansion when the
+        // user presses Space/Enter. Prose fields (incl. SEND chat boxes)
+        // keep full autocorrect.
+        val maskedAction = editorInfo.imeOptions and EditorInfo.IME_MASK_ACTION
+        val isQueryField = maskedAction == EditorInfo.IME_ACTION_SEARCH ||
+            maskedAction == EditorInfo.IME_ACTION_GO
+        val hasCustomAction = editorInfo.actionId != 0 &&
+            !editorInfo.actionLabel.isNullOrBlank()
+
         val allowPredictions = !isPassword && !isNumeric && !noSuggestionsFlag
-        val allowAutocorrect = allowPredictions && !isStructuredField
+        val allowAutocorrect = allowPredictions && !isStructuredField &&
+            !isQueryField && !hasCustomAction
         val allowLearning = !isPassword && !isNumeric && !noPersonalizedLearning && !hasIncognitoPrivateOption
         val allowVoice = !isPassword && !isNumeric
 

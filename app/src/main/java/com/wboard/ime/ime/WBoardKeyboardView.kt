@@ -281,6 +281,16 @@ class WBoardKeyboardView @JvmOverloads constructor(
                 spec.code == KeyCode.SHIFT && shiftState != ShiftState.OFF -> theme.accentBg
                 else -> theme.textPrimary
             }
+            // Shrink long contextual labels (Enter: "Selesai", "Kembali", a
+            // custom app label, ...) to fit the key instead of overflowing.
+            if (isSmallText) {
+                val availW = box.rect.width() - 10f * density
+                while (labelPaint.textSize > 8f * density &&
+                    labelPaint.measureText(label) > availW
+                ) {
+                    labelPaint.textSize -= 1f * density
+                }
+            }
             val ly = box.rect.centerY() - (labelPaint.descent() + labelPaint.ascent()) / 2f
             canvas.drawText(label, box.rect.centerX(), ly, labelPaint)
 

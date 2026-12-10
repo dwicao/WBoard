@@ -166,7 +166,13 @@ class SuggestionStripView @JvmOverloads constructor(
                     canvas.drawRoundRect(rect, 8f * density, 8f * density, chipPaint)
                 }
 
-                textPaint.color = if (item.isCorrection) theme.accentBg else theme.textPrimary
+                // Verbatim (what the user actually typed) stays muted so a
+                // real correction candidate stands out next to it.
+                textPaint.color = when {
+                    item.isCorrection -> theme.accentBg
+                    item.isVerbatim -> theme.textSecondary
+                    else -> theme.textPrimary
+                }
                 textPaint.typeface = if (item.isCorrection) boldTypeface else normalTypeface
                 val textY = rect.centerY() - (textPaint.descent() + textPaint.ascent()) / 2f
                 val clipped = ellipsize(item.text, rect.width() - 12f * density, textPaint)
