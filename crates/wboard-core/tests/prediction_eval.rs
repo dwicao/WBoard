@@ -10,9 +10,15 @@ use wboard_core::prediction::IndonesianPredictionEngine;
 
 // Ratchet thresholds, measured on the frozen eval set (see git history
 // for the baseline run). Raise-only: never lower to make a run pass.
-const NEXTWORD_TOP3_MIN: f64 = 0.0;
-const NEXTWORD2_TOP3_MIN: f64 = 0.0;
-const COMPLETION_TOP3_MIN: f64 = 0.0;
+// Baseline (pre-expansion): nextword top1 0.0283 / top3 0.0897,
+// nextword2 top1 0.0262 / top3 0.0890, completion top3 0.4688.
+// Current measured: top1 0.0349 / 0.0356, top3 0.0897 / 0.0859,
+// completion 0.4733 — thresholds sit just below measured values.
+const NEXTWORD_TOP1_MIN: f64 = 0.032;
+const NEXTWORD_TOP3_MIN: f64 = 0.088;
+const NEXTWORD2_TOP1_MIN: f64 = 0.033;
+const NEXTWORD2_TOP3_MIN: f64 = 0.084;
+const COMPLETION_TOP3_MIN: f64 = 0.465;
 
 fn bundled_engine() -> IndonesianPredictionEngine {
     let base = concat!(
@@ -234,8 +240,16 @@ fn prediction_accuracy_and_coverage_on_held_out_set() {
 
     // Accuracy ratchets (tightened as the model improves).
     assert!(
+        next1_top1 >= NEXTWORD_TOP1_MIN,
+        "next-word top1 {next1_top1:.4} below ratchet {NEXTWORD_TOP1_MIN:.4}"
+    );
+    assert!(
         next1_top3 >= NEXTWORD_TOP3_MIN,
         "next-word top3 {next1_top3:.4} below ratchet {NEXTWORD_TOP3_MIN:.4}"
+    );
+    assert!(
+        next2_top1 >= NEXTWORD2_TOP1_MIN,
+        "next-word-tok2 top1 {next2_top1:.4} below ratchet {NEXTWORD2_TOP1_MIN:.4}"
     );
     assert!(
         next2_top3 >= NEXTWORD2_TOP3_MIN,

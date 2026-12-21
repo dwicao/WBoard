@@ -1,11 +1,13 @@
 {
-  "version": "1.2.3",
-  "versionCode": 15,
-  "apkUrl": "https://github.com/dwicao/WBoard/releases/download/v1.2.3/WBoard-v1.2.3-release.apk",
+  "version": "1.3.0",
+  "versionCode": 16,
+  "apkUrl": "https://github.com/dwicao/WBoard/releases/download/v1.3.0/WBoard-v1.3.0-release.apk",
   "sizeBytes": 0,
   "sha256": "",
   "releasedAt": "2026-12-21",
   "notes": [
+    "Prediksi lebih akurat & coverage 100% terukur: harness evaluasi held-out kini menjaga mutu di CI (threshold tidak boleh turun). Hasil terukur di set evaluasi: top-1 kata berikutnya 2,83%→3,49%, konteks dua kata 2,62%→3,56%, completion top-3 46,88%→47,33%, dan strip saran tidak pernah kosong untuk konteks/prefix mana pun (sweep 58.908 kata)",
+    "Belajar frasa pribadi: keyboard kini mempelajari pasangan kata dari ketikanmu sendiri (tersimpan hanya di perangkat dan ikut terhapus oleh tombol Hapus kata yang dipelajari), sehingga ungkapan yang sering kamu pakai muncul sebagai prediksi kata berikutnya. Korpus prediksi diperluas: konteks bigram 188→522 dan trigram 65→5.644, plus tier backoff prior-unigram untuk konteks langka",
     "Perbaikan popup keypress (koreksi): balloon huruf saat tap dan strip opsi saat hold kini keduanya tampil absolut di atas titik tap/hold lewat PopupWindow dengan penempatan relatif-anchor — versi sebelumnya salah menempatkan balloon di bawah titik tap di perangkat. Baris teratas (qwertyuiop / baris angka) kini menampilkan kedua popup penuh di atas titik sentuh, jauh dari ujung dan badan jari",
     "Audit menyeluruh v1.2.0: tombol 'Hapus kata yang dipelajari' kini benar-benar menghapus — engine di memori dibangun ulang seketika (kata yang dibersihkan berhenti muncul sebagai saran), toggle belajar kata langsung memuat/melepas leksikon tanpa restart IME",
     "Fallback anti-crash: jika lib Rust gagal dimuat, keyboard tetap tampil dengan tema & layout bawaan Kotlin — tidak crash-loop lagi. CONSTANTS privacy diperbaiki (TYPE_MASK_FLAGS) dan diverifikasi terhadap dokumentasi Android",
