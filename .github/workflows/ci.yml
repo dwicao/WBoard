@@ -65,7 +65,7 @@ jobs:
         run: cargo clippy --manifest-path crates/wboard-core/Cargo.toml --all-targets -- -D warnings
 
       - name: Test Rust core
-        run: cargo test --locked --manifest-path crates/wboard-core/Cargo.toml
+        run: cargo test --locked --manifest-path crates/wboard-core/Cargo.toml -- --nocapture
 
       - name: Audit Rust dependencies
         working-directory: crates/wboard-core
