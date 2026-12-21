@@ -1,6 +1,8 @@
 package com.wboard.ime.prediction
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import com.wboard.ime.bridge.WBoardRust
 import java.io.File
 
@@ -8,15 +10,28 @@ import java.io.File
  * File shell for personal bigram learning (`user_bigrams.tsv`:
  * `prev<TAB>word<TAB>count` lines). Parse/validate/prune/serialize rules
  * live in Rust (`lexicon.rs`); this class only reads and writes the
- * private file (never backed up), mirroring [UserLexiconStore].
+ * private file (never backed up), mirroring [UserLexiconStore] —
+ * including debounced writes (records update memory immediately, the
+ * file flushes at most once per [FLUSH_DELAY_MS], and a flush never
+ * overwrites an external change such as a Settings wipe).
  */
 class UserBigramStore(context: Context) {
 
     private val file = File(context.applicationContext.filesDir, FILE_NAME)
+    private val lock = Any()
+    private val flushHandler = Handler(Looper.getMainLooper())
+
+    // guarded by lock
+    private var cachedText: String? = null
+    private var lastFlushedText: String = ""
+    private var dirty: Boolean = false
 
     fun load(): MutableMap<Pair<String, String>, Int> {
         val map = LinkedHashMap<Pair<String, String>, Int>()
-        val text = readText() ?: return map
+        val text = synchronized(lock) {
+            if (!dirty) cachedText = readText()
+            cachedText
+        } ?: return map
         if (!WBoardRust.available) return loadFallback(text, map)
         val packed = runCatching { WBoardRust.nativeParseUserBigrams(text) }.getOrDefault("")
         if (packed.isEmpty()) return loadFallback(text, map)
@@ -32,28 +47,62 @@ class UserBigramStore(context: Context) {
     }
 
     fun recordPair(previous: String, word: String) {
-        val current = readText().orEmpty()
-        val updated = if (WBoardRust.available) {
-            runCatching { WBoardRust.nativeRecordUserBigram(current, previous, word) }
-                .getOrDefault("")
-        } else {
-            ""
-        }
-        val effective = updated.ifEmpty { recordFallback(current, previous, word) }
-        if (effective.isEmpty()) return
-        runCatching {
-            file.bufferedWriter(Charsets.UTF_8).use { writer ->
-                writer.write(effective)
+        synchronized(lock) {
+            if (cachedText == null) cachedText = readText().orEmpty()
+            val current = cachedText.orEmpty()
+            val updated = if (WBoardRust.available) {
+                runCatching { WBoardRust.nativeRecordUserBigram(current, previous, word) }
+                    .getOrDefault("")
+            } else {
+                ""
             }
+            val effective = updated.ifEmpty { recordFallback(current, previous, word) }
+            if (effective.isEmpty() || effective == current) return
+            cachedText = effective
+            dirty = true
         }
+        scheduleFlush()
     }
 
     fun clear(): Int {
         val count = load().size
+        flushHandler.removeCallbacks(flushRunnable)
+        synchronized(lock) {
+            cachedText = ""
+            lastFlushedText = ""
+            dirty = false
+        }
         if (file.exists()) {
             file.delete()
         }
         return count
+    }
+
+    private val flushRunnable = Runnable { flush() }
+
+    private fun scheduleFlush() {
+        flushHandler.removeCallbacks(flushRunnable)
+        flushHandler.postDelayed(flushRunnable, FLUSH_DELAY_MS)
+    }
+
+    private fun flush() {
+        synchronized(lock) {
+            if (!dirty) return
+            val pending = cachedText.orEmpty()
+            val onDisk = readText().orEmpty()
+            if (onDisk != lastFlushedText) {
+                cachedText = onDisk
+                dirty = false
+                return
+            }
+            runCatching {
+                file.bufferedWriter(Charsets.UTF_8).use { writer ->
+                    writer.write(pending)
+                }
+            }
+            lastFlushedText = pending
+            dirty = false
+        }
     }
 
     // Fallbacks used only when libwboard_core.so is unavailable.
@@ -97,5 +146,6 @@ class UserBigramStore(context: Context) {
     companion object {
         private const val FILE_NAME = "user_bigrams.tsv"
         private const val MAX_ENTRIES = 2000
+        private const val FLUSH_DELAY_MS = 800L
     }
 }

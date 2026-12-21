@@ -40,6 +40,12 @@ class SuggestionStripView @JvmOverloads constructor(
 
     private var theme: KeyboardTheme = KeyboardTheme.LIGHT
     private var suggestions: List<Suggestion> = emptyList()
+
+    // Ellipsized text per (text, width, paint): onDraw re-measures on
+    // every frame otherwise. Paint keys are identity-based (Paint does
+    // not override equals), and the cache clears on configuration change
+    // (font scale/density alter measuring) and when it grows past 512.
+    private val ellipsizeCache = mutableMapOf<Triple<String, Int, Paint>, String>()
     private var isPasswordMode: Boolean = false
 
     // Voice inline state (active when user holds Spacebar)
@@ -98,6 +104,7 @@ class SuggestionStripView @JvmOverloads constructor(
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        ellipsizeCache.clear()
         textPaint.textSize = 14.5f * density
         subTextPaint.textSize = 12.5f * density
         badgePaint.textSize = 9.5f * density
@@ -379,22 +386,30 @@ class SuggestionStripView @JvmOverloads constructor(
     }
 
     private fun ellipsize(text: String, maxWidth: Float, paint: Paint): String {
-        if (paint.measureText(text) <= maxWidth) return text
-        val suffix = "…"
-        val suffixWidth = paint.measureText(suffix)
-        // Binary search for the longest fitting prefix (the old
-        // decrement loop re-measured quadratically on long words).
-        var lo = 0
-        var hi = text.length
-        while (lo < hi) {
-            val mid = (lo + hi + 1) / 2
-            if (paint.measureText(text, 0, mid) + suffixWidth <= maxWidth) {
-                lo = mid
-            } else {
-                hi = mid - 1
+        val key = Triple(text, maxWidth.toInt(), paint)
+        ellipsizeCache[key]?.let { return it }
+        val result = if (paint.measureText(text) <= maxWidth) {
+            text
+        } else {
+            val suffix = "…"
+            val suffixWidth = paint.measureText(suffix)
+            // Binary search for the longest fitting prefix (the old
+            // decrement loop re-measured quadratically on long words).
+            var lo = 0
+            var hi = text.length
+            while (lo < hi) {
+                val mid = (lo + hi + 1) / 2
+                if (paint.measureText(text, 0, mid) + suffixWidth <= maxWidth) {
+                    lo = mid
+                } else {
+                    hi = mid - 1
+                }
             }
+            text.substring(0, lo) + suffix
         }
-        return text.substring(0, lo) + suffix
+        if (ellipsizeCache.size >= 512) ellipsizeCache.clear()
+        ellipsizeCache[key] = result
+        return result
     }
 
     // --- Accessibility -------------------------------------------------

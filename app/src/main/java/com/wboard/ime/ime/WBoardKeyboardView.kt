@@ -57,6 +57,12 @@ class WBoardKeyboardView @JvmOverloads constructor(
     private var theme: KeyboardTheme = KeyboardTheme.LIGHT
     private var mode: KeyboardMode = KeyboardMode.ALPHA
     private var shiftState: ShiftState = ShiftState.OFF
+        set(value) {
+            if (field != value) {
+                field = value
+                labelCache.clear()
+            }
+        }
     private var showNumberRow: Boolean = false
     private var heightScale: Float = 1.0f
     private var keyPopupEnabled: Boolean = true
@@ -64,6 +70,12 @@ class WBoardKeyboardView @JvmOverloads constructor(
     private var hapticIntensityMs: Int = 22
     private var keySoundEnabled: Boolean = false
     private var enterLabel: String = "↵"
+        set(value) {
+            if (field != value) {
+                field = value
+                labelCache.clear()
+            }
+        }
 
     // Live-read so display/font-scale changes after construction are
     // picked up on the next layout instead of staying stale until the
@@ -71,6 +83,14 @@ class WBoardKeyboardView @JvmOverloads constructor(
     private val density: Float
         get() = resources.displayMetrics.density
     private val keyBoxes = ArrayList<KeyBox>(52)
+
+    // Per-frame draw caches, cleared whenever the inputs they depend on
+    // change (layout rebuild, shift/enter-label change, config change):
+    // resolved label per key index (avoids uppercase() allocations) and
+    // fitted text size per (label, width, start size) (avoids the
+    // per-frame measureText shrink loop for long labels).
+    private val labelCache = mutableMapOf<Int, String>()
+    private val fittedSizeCache = mutableMapOf<Triple<String, Int, Float>, Float>()
 
     private val vibrator: Vibrator? by lazy {
         context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
@@ -302,6 +322,8 @@ class WBoardKeyboardView @JvmOverloads constructor(
     }
 
     private fun layoutKeys(totalW: Int, totalH: Int) {
+        labelCache.clear()
+        fittedSizeCache.clear()
         keyBoxes.clear()
         if (totalW <= 0 || totalH <= 0) return
 
@@ -356,7 +378,7 @@ class WBoardKeyboardView @JvmOverloads constructor(
             }
             canvas.drawRoundRect(box.rect, cornerRadius, cornerRadius, keyPaint)
 
-            val label = resolveLabel(spec)
+            val label = resolveLabelCached(i, spec)
             val isSmallText = label.length > 2
             labelPaint.textSize = when {
                 spec.code == KeyCode.SPACE -> 12f * density
@@ -376,13 +398,11 @@ class WBoardKeyboardView @JvmOverloads constructor(
             }
             // Shrink long contextual labels (Enter: "Selesai", "Kembali", a
             // custom app label, ...) to fit the key instead of overflowing.
+            // The fitted size is cached per (label, width, start size) so
+            // the measureText shrink loop runs once, not every frame.
             if (isSmallText) {
                 val availW = box.rect.width() - 10f * density
-                while (labelPaint.textSize > 8f * density &&
-                    labelPaint.measureText(label) > availW
-                ) {
-                    labelPaint.textSize -= 1f * density
-                }
+                labelPaint.textSize = fittedTextSize(label, availW, labelPaint.textSize)
             }
             val ly = box.rect.centerY() - (labelPaint.descent() + labelPaint.ascent()) / 2f
             canvas.drawText(label, box.rect.centerX(), ly, labelPaint)
@@ -642,6 +662,27 @@ class WBoardKeyboardView @JvmOverloads constructor(
                 canvas.drawText(options[i], r.centerX(), ty, textPaint)
             }
         }
+    }
+
+    private fun resolveLabelCached(boxIndex: Int, spec: KeySpec): String {
+        labelCache[boxIndex]?.let { return it }
+        val label = resolveLabel(spec)
+        labelCache[boxIndex] = label
+        return label
+    }
+
+    private fun fittedTextSize(label: String, availW: Float, startSize: Float): Float {
+        val key = Triple(label, availW.toInt(), startSize)
+        fittedSizeCache[key]?.let { return it }
+        var size = startSize
+        labelPaint.textSize = size
+        while (size > 8f * density && labelPaint.measureText(label) > availW) {
+            size -= 1f * density
+            labelPaint.textSize = size
+        }
+        if (fittedSizeCache.size >= 512) fittedSizeCache.clear()
+        fittedSizeCache[key] = size
+        return size
     }
 
     private fun resolveLabel(spec: KeySpec): String {
