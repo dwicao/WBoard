@@ -374,10 +374,7 @@ impl IndonesianPredictionEngine {
                 self.user_bigrams
                     .entry(prev)
                     .or_default()
-                    .push(WordEntry {
-                        word,
-                        freq: *count,
-                    });
+                    .push(WordEntry { word, freq: *count });
             }
         }
         for followers in self.user_bigrams.values_mut() {

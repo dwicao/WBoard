@@ -237,8 +237,9 @@ mod tests {
 
     #[test]
     fn parses_bigram_pairs_and_skips_junk() {
-        let lexicon =
-            UserBigramLexicon::parse("sudah\tmakan\t3\nx\tmakan\t9\ndua\t0\n\ntiga\tbukan\tangka\n");
+        let lexicon = UserBigramLexicon::parse(
+            "sudah\tmakan\t3\nx\tmakan\t9\ndua\t0\n\ntiga\tbukan\tangka\n",
+        );
         assert_eq!(lexicon.len(), 1);
         assert_eq!(lexicon.get("sudah", "makan"), Some(3));
     }
