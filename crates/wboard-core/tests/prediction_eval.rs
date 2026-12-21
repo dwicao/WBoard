@@ -37,11 +37,7 @@ fn normalize(token: &str) -> Option<String> {
     let cleaned: String = token
         .trim_matches(|c: char| !c.is_alphabetic() && c != '-')
         .to_lowercase();
-    if cleaned.chars().count() >= 2
-        && cleaned
-            .chars()
-            .all(|c| c.is_alphabetic() || c == '-')
-    {
+    if cleaned.chars().count() >= 2 && cleaned.chars().all(|c| c.is_alphabetic() || c == '-') {
         Some(cleaned)
     } else {
         None
@@ -123,7 +119,11 @@ fn prediction_accuracy_and_coverage_on_held_out_set() {
             if token.chars().count() >= 3 {
                 let prefix_len = (token.chars().count() / 2).max(2);
                 let prefix: String = token.chars().take(prefix_len).collect();
-                let prev = if i >= 1 { Some(tokens[i - 1].as_str()) } else { None };
+                let prev = if i >= 1 {
+                    Some(tokens[i - 1].as_str())
+                } else {
+                    None
+                };
                 let res = engine.suggest(&prefix, prev, 3, true, true);
                 let texts: Vec<String> = res
                     .suggestions
@@ -178,7 +178,13 @@ fn prediction_accuracy_and_coverage_on_held_out_set() {
         .filter(|(i, w)| i % 11 == 0 && w.chars().count() >= 4)
         .count();
 
-    let rate = |num: usize, den: usize| if den == 0 { 0.0 } else { num as f64 / den as f64 };
+    let rate = |num: usize, den: usize| {
+        if den == 0 {
+            0.0
+        } else {
+            num as f64 / den as f64
+        }
+    };
     let next1_top1 = rate(n1_top1, n1_total);
     let next1_top3 = rate(n1_top3, n1_total);
     let next2_top1 = rate(n2_top1, n2_total);
@@ -209,7 +215,10 @@ fn prediction_accuracy_and_coverage_on_held_out_set() {
     );
 
     // Coverage invariant: the strip must never be empty in these paths.
-    assert_eq!(empty_next, 0, "next-word returned no suggestion on eval set");
+    assert_eq!(
+        empty_next, 0,
+        "next-word returned no suggestion on eval set"
+    );
     assert_eq!(
         empty_completion, 0,
         "completion returned no suggestion on eval set"
