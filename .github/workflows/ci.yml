@@ -58,41 +58,22 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-cargo-
 
-      # TEMPORARY (formatter bootstrap): write-mode fmt + artifact
-      # upload so the formatted sources can be committed; restored to
-      # --check in the follow-up commit once the tree is fmt-clean.
-      - name: Format Rust sources (bootstrap)
-        run: cargo fmt --manifest-path crates/wboard-core/Cargo.toml
-
-      - name: Upload formatted Rust sources
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: rustfmt-src
-          path: crates/wboard-core/src
-          if-no-files-found: ignore
+      - name: Check Rust formatting
+        run: cargo fmt --manifest-path crates/wboard-core/Cargo.toml -- --check
 
       - name: Lint Rust core
         run: cargo clippy --manifest-path crates/wboard-core/Cargo.toml --all-targets -- -D warnings
 
       - name: Test Rust core
-        run: cargo test --manifest-path crates/wboard-core/Cargo.toml
+        run: cargo test --locked --manifest-path crates/wboard-core/Cargo.toml
 
       - name: Audit Rust dependencies
         working-directory: crates/wboard-core
         run: cargo audit
 
-      - name: Upload generated Cargo.lock
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: cargo-lock
-          path: crates/wboard-core/Cargo.lock
-          if-no-files-found: ignore
-
       - name: Build Rust core for Android (arm64-v8a + armeabi-v7a)
         working-directory: crates/wboard-core
-        run: cargo ndk -t arm64-v8a -t armeabi-v7a -o ../../app/src/main/jniLibs build --release
+        run: cargo ndk -t arm64-v8a -t armeabi-v7a -o ../../app/src/main/jniLibs build --release --locked
 
       - name: Verify JNI symbols match Kotlin externals
         run: bash scripts/check-jni-symbols.sh

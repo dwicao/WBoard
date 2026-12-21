@@ -92,11 +92,10 @@ pub fn evaluate(
     let flags = input_type & TYPE_MASK_FLAGS;
 
     let is_password = is_password_variation(input_class, variation);
-    let no_personalized_learning =
-        ime_options & IME_FLAG_NO_PERSONALIZED_LEARNING != 0;
+    let no_personalized_learning = ime_options & IME_FLAG_NO_PERSONALIZED_LEARNING != 0;
     let private_options = private_ime_options.to_lowercase();
-    let has_incognito_private_option = private_options.contains("incognito")
-        || private_options.contains("nopersonalizedlearning");
+    let has_incognito_private_option =
+        private_options.contains("incognito") || private_options.contains("nopersonalizedlearning");
 
     let is_numeric = input_class == TYPE_CLASS_NUMBER
         || input_class == TYPE_CLASS_PHONE
@@ -114,11 +113,10 @@ pub fn evaluate(
     let has_custom_action = action_id != 0 && has_action_label;
 
     let allow_predictions = !is_password && !is_numeric && !no_suggestions_flag;
-    let allow_autocorrect = allow_predictions && !is_structured_field && !is_query_field && !has_custom_action;
-    let allow_learning = !is_password
-        && !is_numeric
-        && !no_personalized_learning
-        && !has_incognito_private_option;
+    let allow_autocorrect =
+        allow_predictions && !is_structured_field && !is_query_field && !has_custom_action;
+    let allow_learning =
+        !is_password && !is_numeric && !no_personalized_learning && !has_incognito_private_option;
     let allow_voice = !is_password && !is_numeric;
 
     FieldPolicy {

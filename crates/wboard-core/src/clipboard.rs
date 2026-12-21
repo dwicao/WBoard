@@ -38,10 +38,7 @@ impl ClipboardHistoryStore {
             // Evict the oldest unpinned entry; pinned clips survive
             // capacity pressure (they are dropped only via unpin+evict
             // or an explicit remove).
-            let victim = self
-                .entries
-                .iter()
-                .rposition(|e| !self.pinned.contains(e));
+            let victim = self.entries.iter().rposition(|e| !self.pinned.contains(e));
             match victim {
                 Some(pos) => {
                     self.entries.remove(pos);

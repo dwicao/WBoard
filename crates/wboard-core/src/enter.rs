@@ -111,9 +111,7 @@ pub fn resolve(
     let no_enter_action = ime_options & IME_FLAG_NO_ENTER_ACTION != 0;
     let is_multi_line = input_type & TYPE_TEXT_FLAG_MULTI_LINE != 0;
 
-    let custom_label = custom_action_label
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
+    let custom_label = custom_action_label.map(str::trim).filter(|s| !s.is_empty());
     if custom_action_id != 0 {
         if let Some(label) = custom_label {
             let truncated: String = label.chars().take(MAX_LABEL_LENGTH).collect();
@@ -202,12 +200,7 @@ mod tests {
         custom_id: i32,
         custom_label: Option<&str>,
     ) -> Resolved {
-        resolve(
-            action | ime_flags,
-            input_type,
-            custom_id,
-            custom_label,
-        )
+        resolve(action | ime_flags, input_type, custom_id, custom_label)
     }
 
     fn simple(action: i32) -> Resolved {
@@ -300,10 +293,7 @@ mod tests {
     #[test]
     fn unknown_action_follows_single_vs_multiline() {
         assert_eq!(simple(99).mode, Mode::EnterKeyEvent);
-        assert_eq!(
-            resolve_with(99, MULTI_LINE, 0, 0, None).mode,
-            Mode::Newline
-        );
+        assert_eq!(resolve_with(99, MULTI_LINE, 0, 0, None).mode, Mode::Newline);
     }
 
     #[test]
@@ -314,7 +304,13 @@ mod tests {
 
     #[test]
     fn custom_labelled_action_wins_with_app_label_and_id() {
-        let res = resolve_with(IME_ACTION_UNSPECIFIED, TYPE_CLASS_TEXT, 0, 42, Some("  Masuk  "));
+        let res = resolve_with(
+            IME_ACTION_UNSPECIFIED,
+            TYPE_CLASS_TEXT,
+            0,
+            42,
+            Some("  Masuk  "),
+        );
         assert_eq!(res.mode, Mode::EditorAction);
         assert_eq!(res.kind, Kind::Custom);
         assert_eq!(res.action_id, 42);

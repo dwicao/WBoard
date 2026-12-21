@@ -55,10 +55,7 @@ pub fn parse_manifest(raw_json: &str) -> Result<Info, String> {
         .and_then(|v| v.as_i64())
         .ok_or_else(|| "manifest missing required number field: versionCode".to_string())?;
 
-    let size_bytes = obj
-        .get("sizeBytes")
-        .and_then(|v| v.as_i64())
-        .unwrap_or(0);
+    let size_bytes = obj.get("sizeBytes").and_then(|v| v.as_i64()).unwrap_or(0);
     let sha256 = obj
         .get("sha256")
         .and_then(|v| v.as_str())

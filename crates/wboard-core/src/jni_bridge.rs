@@ -15,8 +15,8 @@ use crate::device;
 use crate::enter;
 use crate::layouts::{self, KeyboardMode};
 use crate::lexicon;
-use crate::prefs::{HeightPresetKey, HapticIntensityKey, OneHandedModeKey, ThemeModeKey};
 use crate::prediction::IndonesianPredictionEngine;
+use crate::prefs::{HapticIntensityKey, HeightPresetKey, OneHandedModeKey, ThemeModeKey};
 use crate::privacy;
 use crate::theme::{KeyboardTheme, ThemeMode};
 use crate::updater;
@@ -103,9 +103,7 @@ fn bool_from(jvalue: sys::jboolean) -> bool {
 // --- Theme / prefs ---------------------------------------------------------
 
 #[no_mangle]
-pub extern "system" fn Java_com_wboard_ime_bridge_WBoardRust_nativeResolveTheme<
-    'local,
->(
+pub extern "system" fn Java_com_wboard_ime_bridge_WBoardRust_nativeResolveTheme<'local>(
     mut env: JNIEnv<'local>,
     _this: JObject<'local>,
     mode_ordinal: sys::jint,
@@ -119,9 +117,7 @@ pub extern "system" fn Java_com_wboard_ime_bridge_WBoardRust_nativeResolveTheme<
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_wboard_ime_bridge_WBoardRust_nativeThemeModeFromKey<
-    'local,
->(
+pub extern "system" fn Java_com_wboard_ime_bridge_WBoardRust_nativeThemeModeFromKey<'local>(
     mut env: JNIEnv<'local>,
     _this: JObject<'local>,
     key: JString<'local>,
@@ -249,19 +245,12 @@ pub extern "system" fn Java_com_wboard_ime_bridge_WBoardRust_nativeResolveEnter<
     } else {
         Some(label.as_str())
     };
-    let resolved = enter::resolve(
-        ime_options,
-        input_type,
-        custom_action_id,
-        label_ref,
-    );
+    let resolved = enter::resolve(ime_options, input_type, custom_action_id, label_ref);
     java_string(&mut env, &enter::pack(&resolved))
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_wboard_ime_bridge_WBoardRust_nativeEvaluatePrivacy<
-    'local,
->(
+pub extern "system" fn Java_com_wboard_ime_bridge_WBoardRust_nativeEvaluatePrivacy<'local>(
     mut env: JNIEnv<'local>,
     _this: JObject<'local>,
     has_editor_info: sys::jboolean,
@@ -293,9 +282,7 @@ fn engine_from(handle: sys::jlong) -> Option<&'static Mutex<IndonesianPrediction
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_wboard_ime_bridge_WBoardRust_nativePredictionCreate<
-    'local,
->(
+pub extern "system" fn Java_com_wboard_ime_bridge_WBoardRust_nativePredictionCreate<'local>(
     _env: JNIEnv<'local>,
     _this: JObject<'local>,
 ) -> sys::jlong {
@@ -333,10 +320,8 @@ pub extern "system" fn Java_com_wboard_ime_bridge_WBoardRust_nativePredictionLoa
     };
     let unigrams = String::from_utf8_lossy(&byte_array(&mut env, &unigrams)).into_owned();
     let bigrams = String::from_utf8_lossy(&byte_array(&mut env, &bigrams)).into_owned();
-    let shorthands =
-        String::from_utf8_lossy(&byte_array(&mut env, &shorthands)).into_owned();
-    let trigrams =
-        String::from_utf8_lossy(&byte_array(&mut env, &trigrams)).into_owned();
+    let shorthands = String::from_utf8_lossy(&byte_array(&mut env, &shorthands)).into_owned();
+    let trigrams = String::from_utf8_lossy(&byte_array(&mut env, &trigrams)).into_owned();
     let mut engine = engine.lock().unwrap_or_else(|p| p.into_inner());
     engine.load_from_texts_with_trigrams(
         &unigrams,
@@ -367,9 +352,7 @@ pub extern "system" fn Java_com_wboard_ime_bridge_WBoardRust_nativePredictionSet
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_wboard_ime_bridge_WBoardRust_nativePredictionRecordWord<
-    'local,
->(
+pub extern "system" fn Java_com_wboard_ime_bridge_WBoardRust_nativePredictionRecordWord<'local>(
     mut env: JNIEnv<'local>,
     _this: JObject<'local>,
     handle: sys::jlong,
@@ -399,26 +382,21 @@ pub extern "system" fn Java_com_wboard_ime_bridge_WBoardRust_nativePredictionCle
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_wboard_ime_bridge_WBoardRust_nativePredictionIsLoaded<
-    'local,
->(
+pub extern "system" fn Java_com_wboard_ime_bridge_WBoardRust_nativePredictionIsLoaded<'local>(
     _env: JNIEnv<'local>,
     _this: JObject<'local>,
     handle: sys::jlong,
 ) -> sys::jboolean {
     match engine_from(handle) {
-        Some(engine) => engine
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .is_loaded() as sys::jboolean,
+        Some(engine) => {
+            engine.lock().unwrap_or_else(|p| p.into_inner()).is_loaded() as sys::jboolean
+        }
         None => 0,
     }
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_wboard_ime_bridge_WBoardRust_nativePredictionSuggest<
-    'local,
->(
+pub extern "system" fn Java_com_wboard_ime_bridge_WBoardRust_nativePredictionSuggest<'local>(
     mut env: JNIEnv<'local>,
     _this: JObject<'local>,
     handle: sys::jlong,
@@ -557,9 +535,7 @@ pub extern "system" fn Java_com_wboard_ime_bridge_WBoardRust_nativeClipboardRemo
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_wboard_ime_bridge_WBoardRust_nativeClipboardTogglePin<
-    'local,
->(
+pub extern "system" fn Java_com_wboard_ime_bridge_WBoardRust_nativeClipboardTogglePin<'local>(
     mut env: JNIEnv<'local>,
     _this: JObject<'local>,
     handle: sys::jlong,
@@ -589,9 +565,7 @@ pub extern "system" fn Java_com_wboard_ime_bridge_WBoardRust_nativeClipboardClea
 // --- User lexicon / voice / device / audio / updater -------------------------
 
 #[no_mangle]
-pub extern "system" fn Java_com_wboard_ime_bridge_WBoardRust_nativeParseUserLexicon<
-    'local,
->(
+pub extern "system" fn Java_com_wboard_ime_bridge_WBoardRust_nativeParseUserLexicon<'local>(
     mut env: JNIEnv<'local>,
     _this: JObject<'local>,
     text: JString<'local>,
@@ -607,9 +581,7 @@ pub extern "system" fn Java_com_wboard_ime_bridge_WBoardRust_nativeParseUserLexi
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_wboard_ime_bridge_WBoardRust_nativeRecordUserLexicon<
-    'local,
->(
+pub extern "system" fn Java_com_wboard_ime_bridge_WBoardRust_nativeRecordUserLexicon<'local>(
     mut env: JNIEnv<'local>,
     _this: JObject<'local>,
     text: JString<'local>,
@@ -622,9 +594,7 @@ pub extern "system" fn Java_com_wboard_ime_bridge_WBoardRust_nativeRecordUserLex
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_wboard_ime_bridge_WBoardRust_nativeProcessVoiceText<
-    'local,
->(
+pub extern "system" fn Java_com_wboard_ime_bridge_WBoardRust_nativeProcessVoiceText<'local>(
     mut env: JNIEnv<'local>,
     _this: JObject<'local>,
     raw_text: JString<'local>,
@@ -690,9 +660,7 @@ pub extern "system" fn Java_com_wboard_ime_bridge_WBoardRust_nativeTrimSilence<'
 }
 
 #[no_mangle]
-pub extern "system" fn Java_com_wboard_ime_bridge_WBoardRust_nativeSanitizeTranscript<
-    'local,
->(
+pub extern "system" fn Java_com_wboard_ime_bridge_WBoardRust_nativeSanitizeTranscript<'local>(
     mut env: JNIEnv<'local>,
     _this: JObject<'local>,
     raw_text: JString<'local>,

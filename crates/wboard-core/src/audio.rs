@@ -149,7 +149,10 @@ mod tests {
 
     #[test]
     fn sanitize_transcript_keeps_unmatched_openers() {
-        assert_eq!(sanitize_transcript("halo [tidak selesai"), "halo [tidak selesai");
+        assert_eq!(
+            sanitize_transcript("halo [tidak selesai"),
+            "halo [tidak selesai"
+        );
     }
 
     #[test]

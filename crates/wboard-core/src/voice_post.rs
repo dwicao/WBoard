@@ -6,7 +6,7 @@
 //! - `([.,?!:;])([^\s\p{Punct}])` -> `$1 $2`
 //! - `[ \t]*\n[ \t]*` -> "\n`
 //! - `[ \t]{2,}` -> " "
-//! then trimming and sentence-start capitalization.
+//!   then trimming and sentence-start capitalization.
 
 const MULTI_WORD_PUNCTUATION: [(&str, &str); 6] = [
     ("tanda tanya", "?"),
@@ -164,11 +164,7 @@ fn capitalize_after_sentence_ends(input: &str, capitalize_start: bool) -> String
     out
 }
 
-pub fn process(
-    raw_text: &str,
-    apply_punctuation_commands: bool,
-    capitalize_first: bool,
-) -> String {
+pub fn process(raw_text: &str, apply_punctuation_commands: bool, capitalize_first: bool) -> String {
     let trimmed = raw_text.trim();
     if trimmed.is_empty() {
         return String::new();
@@ -208,11 +204,7 @@ mod tests {
 
     #[test]
     fn handles_newline_command() {
-        let out = process(
-            "baris pertama baris baru baris kedua",
-            true,
-            true,
-        );
+        let out = process("baris pertama baris baru baris kedua", true, true);
         assert_eq!(out, "Baris pertama\nBaris kedua");
     }
 

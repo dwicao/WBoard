@@ -47,7 +47,10 @@ impl UserLexicon {
     }
 
     pub fn get(&self, word: &str) -> Option<i32> {
-        self.entries.iter().find(|(w, _)| w == word).map(|(_, c)| *c)
+        self.entries
+            .iter()
+            .find(|(w, _)| w == word)
+            .map(|(_, c)| *c)
     }
 
     pub fn entries(&self) -> &[(String, i32)] {

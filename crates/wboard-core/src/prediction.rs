@@ -19,12 +19,25 @@ const TRIGRAM_BOOST: i32 = 3;
 
 const INDONESIAN_CLITICS: [&str; 7] = ["nya", "ku", "mu", "lah", "kah", "pun", "kan"];
 const DEFAULT_STARTERS: [&str; 15] = [
-    "saya", "aku", "selamat", "halo", "kamu", "dia", "kami", "kita", "hai", "hei", "oh",
-    "ya", "bang", "kak", "assalamualaikum",
+    "saya",
+    "aku",
+    "selamat",
+    "halo",
+    "kamu",
+    "dia",
+    "kami",
+    "kita",
+    "hai",
+    "hei",
+    "oh",
+    "ya",
+    "bang",
+    "kak",
+    "assalamualaikum",
 ];
 const DEFAULT_CONNECTORS: [&str; 15] = [
-    "yang", "dan", "di", "ke", "dari", "untuk", "dengan", "adalah", "ada", "akan", "sudah",
-    "juga", "tidak", "ini", "itu",
+    "yang", "dan", "di", "ke", "dari", "untuk", "dengan", "adalah", "ada", "akan", "sudah", "juga",
+    "tidak", "ini", "itu",
 ];
 
 fn adjacent_keys(ch: char) -> &'static str {
@@ -192,7 +205,10 @@ impl IndonesianPredictionEngine {
                     continue;
                 };
                 if !w1.is_empty() && !w2.is_empty() && freq > 0 {
-                    grouped.entry(w1).or_default().push(WordEntry { word: w2, freq });
+                    grouped
+                        .entry(w1)
+                        .or_default()
+                        .push(WordEntry { word: w2, freq });
                 }
             }
             for (key, mut list) in grouped {
@@ -271,12 +287,15 @@ impl IndonesianPredictionEngine {
 
     pub fn record_user_word(&mut self, word: &str) {
         let clean = word.trim().to_lowercase();
-        if char_len(&clean) < 2
-            || !clean.chars().all(|c| c.is_alphabetic() || c == '-')
-        {
+        if char_len(&clean) < 2 || !clean.chars().all(|c| c.is_alphabetic() || c == '-') {
             return;
         }
-        let next_count = self.user_words.get(&clean).copied().unwrap_or(0).saturating_add(1);
+        let next_count = self
+            .user_words
+            .get(&clean)
+            .copied()
+            .unwrap_or(0)
+            .saturating_add(1);
         self.user_words.insert(clean.clone(), next_count);
         let base = self.lexicon.get(&clean).copied().unwrap_or(BASE_USER_FREQ);
         let boosted = base.saturating_add(50);
@@ -441,24 +460,20 @@ impl IndonesianPredictionEngine {
             b_exact
                 .cmp(&a_exact)
                 .then_with(|| {
-                    let fa = self
-                        .effective_freq(&a.word, a.freq)
-                        .saturating_add(
-                            follower_freq
-                                .get(&a.word)
-                                .copied()
-                                .unwrap_or(0)
-                                .saturating_mul(BIGRAM_BOOST_MULTIPLIER),
-                        );
-                    let fb = self
-                        .effective_freq(&b.word, b.freq)
-                        .saturating_add(
-                            follower_freq
-                                .get(&b.word)
-                                .copied()
-                                .unwrap_or(0)
-                                .saturating_mul(BIGRAM_BOOST_MULTIPLIER),
-                        );
+                    let fa = self.effective_freq(&a.word, a.freq).saturating_add(
+                        follower_freq
+                            .get(&a.word)
+                            .copied()
+                            .unwrap_or(0)
+                            .saturating_mul(BIGRAM_BOOST_MULTIPLIER),
+                    );
+                    let fb = self.effective_freq(&b.word, b.freq).saturating_add(
+                        follower_freq
+                            .get(&b.word)
+                            .copied()
+                            .unwrap_or(0)
+                            .saturating_mul(BIGRAM_BOOST_MULTIPLIER),
+                    );
                     fb.cmp(&fa)
                 })
                 .then_with(|| match a.word.cmp(&b.word) {
@@ -533,9 +548,7 @@ impl IndonesianPredictionEngine {
                             });
                         }
                     }
-                } else if suggestions.len() < max_results
-                    && seen.insert(top_fuzzy.to_lowercase())
-                {
+                } else if suggestions.len() < max_results && seen.insert(top_fuzzy.to_lowercase()) {
                     suggestions.push(Suggestion {
                         text: top_fuzzy,
                         is_correction: true,
@@ -666,12 +679,8 @@ impl IndonesianPredictionEngine {
         let prev_chars: Vec<char> = prev.chars().collect();
         for suffix in INDONESIAN_CLITICS {
             let suffix_len = suffix.chars().count();
-            if prev_chars.len() > suffix_len + 2
-                && prev.ends_with(suffix)
-            {
-                let stem: String = prev_chars[..prev_chars.len() - suffix_len]
-                    .iter()
-                    .collect();
+            if prev_chars.len() > suffix_len + 2 && prev.ends_with(suffix) {
+                let stem: String = prev_chars[..prev_chars.len() - suffix_len].iter().collect();
                 if self.bigrams.contains_key(&stem) {
                     forms.push(stem);
                     break;
@@ -705,9 +714,7 @@ impl IndonesianPredictionEngine {
                 }
                 for f2 in &forms2 {
                     for f1 in &forms {
-                        if let Some(entries) =
-                            self.trigrams.get(&(f2.clone(), f1.clone()))
-                        {
+                        if let Some(entries) = self.trigrams.get(&(f2.clone(), f1.clone())) {
                             for entry in entries {
                                 let boosted = entry.freq.saturating_mul(TRIGRAM_BOOST);
                                 let existing = out.get(&entry.word).copied();
@@ -837,10 +844,8 @@ impl IndonesianPredictionEngine {
             if visits > MAX_BEST_FIRST_VISITS {
                 break;
             }
-            if out.len() >= limit {
-                if cur.max_subtree_freq <= out.last().unwrap().freq {
-                    break;
-                }
+            if out.len() >= limit && cur.max_subtree_freq <= out.last().unwrap().freq {
+                break;
             }
             let node = &self.nodes[cur.node];
             if let Some(w) = &node.word {
@@ -849,11 +854,15 @@ impl IndonesianPredictionEngine {
                     freq: self.effective_freq(w, node.freq),
                 };
                 out.push(entry);
-                if out.len() > limit {
-                    out.sort_by(|a, b| b.freq.cmp(&a.freq));
-                    out.pop();
-                } else if out.len() == limit {
-                    out.sort_by(|a, b| b.freq.cmp(&a.freq));
+                match out.len().cmp(&limit) {
+                    Ordering::Greater => {
+                        out.sort_by(|a, b| b.freq.cmp(&a.freq));
+                        out.pop();
+                    }
+                    Ordering::Equal => {
+                        out.sort_by(|a, b| b.freq.cmp(&a.freq));
+                    }
+                    Ordering::Less => {}
                 }
             }
             for &(_, child_idx) in &self.nodes[cur.node].children {
@@ -975,11 +984,11 @@ pub fn weighted_damerau_levenshtein(a: &[char], b: &[char], limit: f64) -> f64 {
     let n = a.len();
     let m = b.len();
     let mut dp = vec![vec![0.0f64; m + 1]; n + 1];
-    for i in 0..=n {
-        dp[i][0] = i as f64;
+    for (i, row) in dp.iter_mut().enumerate() {
+        row[0] = i as f64;
     }
-    for j in 0..=m {
-        dp[0][j] = j as f64;
+    for (j, value) in dp[0].iter_mut().enumerate() {
+        *value = j as f64;
     }
 
     for i in 1..=n {
@@ -1021,7 +1030,12 @@ pub fn apply_case(candidate: &str, typed: &str) -> String {
     if letters.len() > 1 && letters.iter().all(|c| c.is_uppercase()) {
         return candidate.to_uppercase();
     }
-    if typed.chars().next().map(|c| c.is_uppercase()).unwrap_or(false) {
+    if typed
+        .chars()
+        .next()
+        .map(|c| c.is_uppercase())
+        .unwrap_or(false)
+    {
         let mut out = String::with_capacity(candidate.len());
         let mut first = true;
         for ch in candidate.chars() {
@@ -1196,7 +1210,9 @@ mod tests {
             "abdikasi"
         );
         let single_m = texts(&full.suggest("m", None, 3, true, true));
-        assert!(single_m.iter().any(|t| t == "mau" || t == "mereka" || t == "masih"));
+        assert!(single_m
+            .iter()
+            .any(|t| t == "mau" || t == "mereka" || t == "masih"));
         assert_eq!(
             full.suggest("santu", None, 3, true, true).suggestions[0].text,
             "santuy"
@@ -1238,8 +1254,7 @@ mod tests {
         let plain = mini.suggest("", Some("mau"), 3, true, true);
         assert_eq!(plain.suggestions[0].text, "datang");
         // Two-word context: the trigram follower outranks it.
-        let with_ctx =
-            mini.suggest_with_context("", Some("mau"), Some("saya"), 3, true, true);
+        let with_ctx = mini.suggest_with_context("", Some("mau"), Some("saya"), 3, true, true);
         assert_eq!(with_ctx.suggestions[0].text, "pergi");
     }
 
@@ -1320,10 +1335,7 @@ mod tests {
         );
         // Heavy learning boosts aplikasi above apel and adds a
         // learned-only word under the same prefix.
-        mini.set_user_words(&[
-            ("aplikasi".to_string(), 100),
-            ("apricot".to_string(), 100),
-        ]);
+        mini.set_user_words(&[("aplikasi".to_string(), 100), ("apricot".to_string(), 100)]);
         let boosted = mini.suggest("ap", None, 3, true, true);
         assert_eq!(boosted.suggestions[0].text, "aplikasi");
         assert!(texts(&boosted).iter().any(|t| t == "apricot"));

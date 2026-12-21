@@ -212,7 +212,10 @@ mod tests {
             HapticIntensityKey::from_key("bogus"),
             HapticIntensityKey::Medium
         );
-        assert_eq!(HapticIntensityKey::from_ordinal(99), HapticIntensityKey::Medium);
+        assert_eq!(
+            HapticIntensityKey::from_ordinal(99),
+            HapticIntensityKey::Medium
+        );
         let light = HapticIntensityKey::Light.duration_ms();
         let medium = HapticIntensityKey::Medium.duration_ms();
         let strong = HapticIntensityKey::Strong.duration_ms();

@@ -198,7 +198,7 @@ mod tests {
         let packed = pack_model_variants();
         let records: Vec<&str> = packed.split('\u{1F}').collect();
         assert_eq!(records.len(), ALL_MODEL_VARIANTS.len());
-        for record in records {
+        for record in &records {
             assert_eq!(record.split('\u{1D}').count(), 7);
         }
         assert!(records[0].starts_with("tiny_q5_1"));

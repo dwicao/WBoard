@@ -216,20 +216,41 @@ fn symbol_rows(with_number_row: bool) -> Vec<Vec<KeySpec>> {
     let mut rows = vec![
         number_row(),
         vec![
-            key('@'), key('#'), key('$'), key('_'), key('&'),
-            key('-'), key('+'), key('('), key(')'), key('/'),
+            key('@'),
+            key('#'),
+            key('$'),
+            key('_'),
+            key('&'),
+            key('-'),
+            key('+'),
+            key('('),
+            key(')'),
+            key('/'),
         ],
     ];
     if with_number_row {
         rows.push(vec![
-            key('~'), key('`'), key('|'), key('\u{2022}'), key('\u{221A}'),
-            key('\u{00F7}'), key('\u{00D7}'), key('{'), key('}'), key('\\'),
+            key('~'),
+            key('`'),
+            key('|'),
+            key('\u{2022}'),
+            key('\u{221A}'),
+            key('\u{00F7}'),
+            key('\u{00D7}'),
+            key('{'),
+            key('}'),
+            key('\\'),
         ]);
     }
     rows.push(vec![
         KeySpec::special(key_code::MODE_MORE_SYMBOLS, "=\\<", 1.45),
-        key('*'), key('"'), key('\''), key(':'),
-        key(';'), key('!'), key('?'),
+        key('*'),
+        key('"'),
+        key('\''),
+        key(':'),
+        key(';'),
+        key('!'),
+        key('?'),
         KeySpec::special(key_code::MODE_EMOJI, "\u{1F600}", 1.0),
         KeySpec::special(key_code::BACKSPACE, "\u{232B}", 1.45),
     ]);
@@ -243,20 +264,41 @@ fn more_symbol_rows(with_number_row: bool) -> Vec<Vec<KeySpec>> {
         rows.push(number_row());
     }
     rows.push(vec![
-        key('~'), key('`'), key('|'), key('\u{2022}'), key('\u{221A}'),
-        key('\u{03C0}'), key('\u{00F7}'), key('\u{00D7}'), key('\u{00A7}'), key('\u{2206}'),
+        key('~'),
+        key('`'),
+        key('|'),
+        key('\u{2022}'),
+        key('\u{221A}'),
+        key('\u{03C0}'),
+        key('\u{00F7}'),
+        key('\u{00D7}'),
+        key('\u{00A7}'),
+        key('\u{2206}'),
     ]);
     rows.push(vec![
-        key('\u{00A3}'), key('\u{20AC}'), key('\u{00A5}'), key('^'), key('\u{00B0}'),
-        key('='), key('{'), key('}'), key('\\'), key('%'),
+        key('\u{00A3}'),
+        key('\u{20AC}'),
+        key('\u{00A5}'),
+        key('^'),
+        key('\u{00B0}'),
+        key('='),
+        key('{'),
+        key('}'),
+        key('\\'),
+        key('%'),
     ]);
     rows.push(vec![
         KeySpec {
             hold_action: HoldAction::Clipboard,
             ..KeySpec::special(key_code::MODE_SYMBOLS, "?123", 1.45)
         },
-        key('['), key(']'), key('<'), key('>'),
-        key('\u{00A9}'), key('\u{00AE}'), key('\u{2122}'),
+        key('['),
+        key(']'),
+        key('<'),
+        key('>'),
+        key('\u{00A9}'),
+        key('\u{00AE}'),
+        key('\u{2122}'),
         KeySpec::special(key_code::MODE_EMOJI, "\u{1F600}", 1.0),
         KeySpec::special(key_code::BACKSPACE, "\u{232B}", 1.45),
     ]);
@@ -277,12 +319,36 @@ fn emoji_rows(with_number_row: bool) -> Vec<Vec<KeySpec>> {
     // Everyday faces/gestures/objects, single codepoints (plus VS16 on
     // the heart) so every key stays one tap = one committed grapheme.
     let emojis: [&str; 30] = [
-        "\u{1F600}", "\u{1F601}", "\u{1F602}", "\u{1F923}", "\u{1F60A}",
-        "\u{1F60D}", "\u{1F618}", "\u{1F60E}", "\u{1F914}", "\u{1F634}",
-        "\u{1F62D}", "\u{1F621}", "\u{1F970}", "\u{1F60B}", "\u{1F917}",
-        "\u{1F60F}", "\u{1F644}", "\u{1F62C}", "\u{1F92F}", "\u{1F631}",
-        "\u{1F44D}", "\u{1F44E}", "\u{1F44F}", "\u{1F64F}", "\u{1F4AA}",
-        "\u{1F525}", "\u{2764}\u{FE0F}", "\u{2728}", "\u{2B50}", "\u{1F389}",
+        "\u{1F600}",
+        "\u{1F601}",
+        "\u{1F602}",
+        "\u{1F923}",
+        "\u{1F60A}",
+        "\u{1F60D}",
+        "\u{1F618}",
+        "\u{1F60E}",
+        "\u{1F914}",
+        "\u{1F634}",
+        "\u{1F62D}",
+        "\u{1F621}",
+        "\u{1F970}",
+        "\u{1F60B}",
+        "\u{1F917}",
+        "\u{1F60F}",
+        "\u{1F644}",
+        "\u{1F62C}",
+        "\u{1F92F}",
+        "\u{1F631}",
+        "\u{1F44D}",
+        "\u{1F44E}",
+        "\u{1F44F}",
+        "\u{1F64F}",
+        "\u{1F4AA}",
+        "\u{1F525}",
+        "\u{2764}\u{FE0F}",
+        "\u{2728}",
+        "\u{2B50}",
+        "\u{1F389}",
     ];
     let mut rows = Vec::new();
     if with_number_row {
@@ -306,10 +372,28 @@ fn emoji_rows(with_number_row: bool) -> Vec<Vec<KeySpec>> {
 
 fn numeric_rows() -> Vec<Vec<KeySpec>> {
     vec![
-        vec![key('1'), key('2'), key('3'), KeySpec { is_special: true, ..key('-') }],
-        vec![key('4'), key('5'), key('6'), KeySpec { is_special: true, ..key('+') }],
         vec![
-            key('7'), key('8'), key('9'),
+            key('1'),
+            key('2'),
+            key('3'),
+            KeySpec {
+                is_special: true,
+                ..key('-')
+            },
+        ],
+        vec![
+            key('4'),
+            key('5'),
+            key('6'),
+            KeySpec {
+                is_special: true,
+                ..key('+')
+            },
+        ],
+        vec![
+            key('7'),
+            key('8'),
+            key('9'),
             KeySpec::special(key_code::BACKSPACE, "\u{232B}", 1.0),
         ],
         vec![key('*'), key('0'), key('.'), KeySpec::accent_enter()],
@@ -404,7 +488,10 @@ mod tests {
     fn bottom_row_keys_have_expected_hold_actions() {
         let rows = rows_for(KeyboardMode::Alpha, false);
         let bottom = rows.last().unwrap();
-        let sym = bottom.iter().find(|k| k.code == key_code::MODE_SYMBOLS).unwrap();
+        let sym = bottom
+            .iter()
+            .find(|k| k.code == key_code::MODE_SYMBOLS)
+            .unwrap();
         let comma = bottom.iter().find(|k| k.code == ',' as i32).unwrap();
         let space = bottom.iter().find(|k| k.code == key_code::SPACE).unwrap();
         assert_eq!(sym.hold_action, HoldAction::Clipboard);
