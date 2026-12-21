@@ -108,6 +108,10 @@ struct TrieNode {
     children: Vec<(char, usize)>,
     word: Option<String>,
     freq: i32,
+    /// Dictionary frequency exactly as loaded, before learned-word
+    /// boosting; `clear_user_words` restores `freq` from this snapshot.
+    /// `base_freq == 0` marks a learned-only word (removed on wipe).
+    base_freq: i32,
     max_subtree_freq: i32,
 }
 
@@ -116,6 +120,7 @@ impl TrieNode {
         self.children.clear();
         self.word = None;
         self.freq = 0;
+        self.base_freq = 0;
         self.max_subtree_freq = 0;
     }
 }
@@ -126,12 +131,9 @@ type FollowerCacheEntry = (String, String, FollowerMap);
 #[derive(Default)]
 pub struct IndonesianPredictionEngine {
     nodes: Vec<TrieNode>,
-    lexicon: HashMap<String, i32>,
-    /// Dictionary frequency per word exactly as loaded, before any
-    /// learned-word boosting. `clear_user_words` restores trie/lexicon
-    /// frequencies from this snapshot so a wipe really unlearns.
-    base_lexicon: HashMap<String, i32>,
-    words_by_length: HashMap<usize, Vec<WordEntry>>,
+    /// Fuzzy-search index: char length -> (trie node index, freq snapshot
+    /// at first insert). The terminal node owns the word's only String.
+    words_by_length: HashMap<usize, Vec<(u32, i32)>>,
     bigrams: HashMap<String, Vec<WordEntry>>,
     trigrams: HashMap<(String, String), Vec<WordEntry>>,
     shorthands: HashMap<String, String>,
@@ -207,11 +209,10 @@ impl IndonesianPredictionEngine {
                 continue;
             };
             if !word.is_empty() && freq > 0 {
-                let base = self.base_lexicon.entry(word.clone()).or_insert(freq);
-                if freq > *base {
-                    *base = freq;
+                let idx = self.insert_word(&word, freq, freq >= FUZZY_MIN_FREQ);
+                if freq > self.nodes[idx].base_freq {
+                    self.nodes[idx].base_freq = freq;
                 }
-                self.insert_word(&word, freq, freq >= FUZZY_MIN_FREQ);
             }
         }
 
@@ -296,8 +297,13 @@ impl IndonesianPredictionEngine {
             }
         }
 
-        let mut ranked: Vec<(&String, &i32)> = self.base_lexicon.iter().collect();
-        ranked.sort_by(|a, b| b.1.cmp(a.1).then_with(|| a.0.cmp(b.0)));
+        let mut ranked: Vec<(&String, i32)> = self
+            .nodes
+            .iter()
+            .filter(|n| n.base_freq > 0)
+            .filter_map(|n| n.word.as_ref().map(|w| (w, n.base_freq)))
+            .collect();
+        ranked.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
         self.top_words = ranked
             .iter()
             .take(TOP_WORDS_LIMIT)
@@ -313,7 +319,10 @@ impl IndonesianPredictionEngine {
             let w = raw_word.trim().to_lowercase();
             if char_len(&w) >= 2 && *count > 0 {
                 self.user_words.insert(w.clone(), *count);
-                let base = self.lexicon.get(&w).copied().unwrap_or(BASE_USER_FREQ);
+                let base = self
+                    .find_terminal(&w)
+                    .map(|idx| self.nodes[idx].freq)
+                    .unwrap_or(BASE_USER_FREQ);
                 let boosted = base.saturating_add(count.saturating_mul(40));
                 self.insert_word(&w, boosted, true);
             }
@@ -332,7 +341,10 @@ impl IndonesianPredictionEngine {
             .unwrap_or(0)
             .saturating_add(1);
         self.user_words.insert(clean.clone(), next_count);
-        let base = self.lexicon.get(&clean).copied().unwrap_or(BASE_USER_FREQ);
+        let base = self
+            .find_terminal(&clean)
+            .map(|idx| self.nodes[idx].freq)
+            .unwrap_or(BASE_USER_FREQ);
         let boosted = base.saturating_add(50);
         self.insert_word(&clean, boosted, true);
     }
@@ -413,29 +425,24 @@ impl IndonesianPredictionEngine {
     }
 
     fn restore_base_freq(&mut self, word: &str) {
-        match self.base_lexicon.get(word).copied() {
-            Some(base_freq) => {
-                self.lexicon.insert(word.to_string(), base_freq);
-                if let Some(node_idx) = self.find_terminal(word) {
-                    self.nodes[node_idx].freq = base_freq;
-                }
-                if let Some(bucket) = self.words_by_length.get_mut(&char_len(word)) {
-                    for entry in bucket.iter_mut() {
-                        if entry.word == word {
-                            entry.freq = base_freq;
-                        }
+        let Some(node_idx) = self.find_terminal(word) else {
+            return;
+        };
+        let base_freq = self.nodes[node_idx].base_freq;
+        if base_freq > 0 {
+            self.nodes[node_idx].freq = base_freq;
+            if let Some(bucket) = self.words_by_length.get_mut(&char_len(word)) {
+                for entry in bucket.iter_mut() {
+                    if entry.0 as usize == node_idx {
+                        entry.1 = base_freq;
                     }
                 }
             }
-            None => {
-                self.lexicon.remove(word);
-                if let Some(node_idx) = self.find_terminal(word) {
-                    self.nodes[node_idx].word = None;
-                    self.nodes[node_idx].freq = 0;
-                }
-                if let Some(bucket) = self.words_by_length.get_mut(&char_len(word)) {
-                    bucket.retain(|entry| entry.word != word);
-                }
+        } else {
+            self.nodes[node_idx].word = None;
+            self.nodes[node_idx].freq = 0;
+            if let Some(bucket) = self.words_by_length.get_mut(&char_len(word)) {
+                bucket.retain(|entry| entry.0 as usize != node_idx);
             }
         }
         // Note: ancestor `max_subtree_freq` values may stay stale-high
@@ -548,7 +555,7 @@ impl IndonesianPredictionEngine {
         let follower_freq = self.follower_freq_for(previous_word, previous_previous_word);
 
         // 2. Best-First Top-K prefix completions from Trie
-        let exact_known = self.lexicon.contains_key(&lower) || self.user_words.contains_key(&lower);
+        let exact_known = self.find_terminal(&lower).is_some() || self.user_words.contains_key(&lower);
         let prefix_candidates = self.collect_prefix_best_first(&lower, 48);
         // Stable sort: exact match first, then effective freq + bigram
         // boost. Scores are precomputed once per candidate — the old
@@ -886,8 +893,6 @@ impl IndonesianPredictionEngine {
         for node in self.nodes.iter_mut() {
             node.clear();
         }
-        self.lexicon.clear();
-        self.base_lexicon.clear();
         self.words_by_length.clear();
         self.bigrams.clear();
         self.trigrams.clear();
@@ -897,15 +902,14 @@ impl IndonesianPredictionEngine {
         *self.follower_cache.borrow_mut() = None;
     }
 
-    fn insert_word(&mut self, word: &str, freq: i32, index_for_fuzzy: bool) {
-        let prev_freq = self.lexicon.get(word).copied();
-        if let Some(prev) = prev_freq {
-            if prev >= freq {
-                return;
+    fn insert_word(&mut self, word: &str, freq: i32, index_for_fuzzy: bool) -> usize {
+        let existing = self.find_terminal(word);
+        if let Some(idx) = existing {
+            if self.nodes[idx].freq >= freq {
+                return idx;
             }
         }
-        let is_new = prev_freq.is_none();
-        self.lexicon.insert(word.to_string(), freq);
+        let is_new = existing.is_none();
 
         if freq > self.nodes[0].max_subtree_freq {
             self.nodes[0].max_subtree_freq = freq;
@@ -917,18 +921,20 @@ impl IndonesianPredictionEngine {
                 self.nodes[node_idx].max_subtree_freq = freq;
             }
         }
-        self.nodes[node_idx].word = Some(word.to_string());
-        self.nodes[node_idx].freq = freq;
+        let node = &mut self.nodes[node_idx];
+        if is_new {
+            node.word = Some(word.to_string());
+            node.base_freq = freq;
+        }
+        node.freq = freq;
 
         if is_new && index_for_fuzzy {
             self.words_by_length
                 .entry(char_len(word))
                 .or_default()
-                .push(WordEntry {
-                    word: word.to_string(),
-                    freq,
-                });
+                .push((node_idx as u32, freq));
         }
+        node_idx
     }
 
     fn get_or_insert_child(&mut self, node_idx: usize, ch: char) -> usize {
@@ -1051,7 +1057,7 @@ impl IndonesianPredictionEngine {
             }
             let stem_end = char_indices[split].0;
             let stem = &lower[..stem_end];
-            if self.lexicon.contains_key(stem) || self.user_words.contains_key(stem) {
+            if self.find_terminal(stem).is_some() || self.user_words.contains_key(stem) {
                 let tail = &lower[stem_end..];
                 for clitic in INDONESIAN_CLITICS {
                     if clitic.starts_with(tail) {
@@ -1102,9 +1108,12 @@ impl IndonesianPredictionEngine {
             let Some(bucket) = self.words_by_length.get(&target_len) else {
                 continue;
             };
-            for entry in bucket {
+            for &(node_idx, snap_freq) in bucket {
+                let Some(word) = self.nodes[node_idx as usize].word.as_deref() else {
+                    continue;
+                };
                 word_buf.clear();
-                word_buf.extend(entry.word.chars());
+                word_buf.extend(word.chars());
                 if (word_buf.len() as i32 - len as i32).abs() > 2 {
                     continue;
                 }
@@ -1118,15 +1127,15 @@ impl IndonesianPredictionEngine {
                 }
                 let dist = weighted_damerau_levenshtein(&query_chars, &word_buf, max_weighted_dist);
                 if dist <= max_weighted_dist {
-                    let boosted_freq = self.effective_freq(&entry.word, entry.freq).saturating_add(
+                    let boosted_freq = self.effective_freq(word, snap_freq).saturating_add(
                         follower_freq
-                            .get(&entry.word)
+                            .get(word)
                             .copied()
                             .unwrap_or(0)
                             .saturating_mul(BIGRAM_BOOST_MULTIPLIER),
                     );
                     let rank_score = boosted_freq as f64 / (1.0 + dist * 4.5);
-                    scored.push((entry.word.clone(), dist, rank_score));
+                    scored.push((word.to_string(), dist, rank_score));
                 }
             }
         }
