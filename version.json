@@ -1,14 +1,12 @@
 {
-  "version": "1.0.8",
-  "versionCode": 9,
-  "apkUrl": "https://github.com/dwicao/WBoard/releases/download/v1.0.8/WBoard-v1.0.8-release.apk",
+  "version": "1.0.9",
+  "versionCode": 10,
+  "apkUrl": "https://github.com/dwicao/WBoard/releases/download/v1.0.9/WBoard-v1.0.9-release.apk",
   "sizeBytes": 0,
   "sha256": "",
-  "releasedAt": "2026-12-10",
+  "releasedAt": "2026-12-21",
   "notes": [
-    "Enter kontekstual: tombol Enter kini berlabel Cari/Buka dan benar-benar melakukan pencarian/Go di search bar (mis. Shopee) alih-alih membuat newline; di chatbox multiline tetap newline, dan di field tanpa IME action Enter dikirim sebagai key event KEYCODE_ENTER",
-    "Prediksi lebih pintar: completion kata yang sedang diketik kini diranking pakai konteks bigram kata sebelumnya, next-word memahami singkatan (yg->yang) & imbuhan (-nya), typo 2 edit pada kata panjang masuk saran tanpa auto-commit, kata tak dikenal dapat chip verbatim persis seperti diketik",
-    "Autocorrect auto-commit kini otomatis nonaktif di field Cari/Go/custom-action: query, nama produk & URL selalu verbatim (saran tetap bisa diketuk)",
-    "Korpus diperluas: 508 bigram & 152 singkatan Indonesia (formulir, chat, e-commerce)"
+    "Port besar ke Rust: seluruh logika aplikasi (mesin prediksi Indonesia, layout keyboard, resolusi tombol Enter, PrivacyGuard, tema, post-processor suara, aturan updater) kini berjalan di core Rust crates/wboard-core lewat JNI; shell Android Kotlin menjadi lapisan tipis saja",
+    "Perbaikan mode gelap: bagian bawah keyboard (background window IME + navigation bar) kini mengikuti tema yang sama dengan tombol — tidak lagi putih saat dark mode — dan ikut berubah langsung saat mode malam sistem diganti selagi keyboard terbuka"
   ]
 }

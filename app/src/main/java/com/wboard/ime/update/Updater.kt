@@ -6,7 +6,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import androidx.core.content.FileProvider
-import org.json.JSONObject
+import com.wboard.ime.bridge.WBoardRust
 import java.io.File
 import java.io.InputStream
 import java.net.HttpURLConnection
@@ -27,8 +27,9 @@ object Updater {
     private const val ALLOWED_APK_PREFIX =
         "https://github.com/dwicao/WBoard/releases/download/"
 
-    fun isSafeApkUrl(url: String): Boolean =
-        url.startsWith(ALLOWED_APK_PREFIX, ignoreCase = false) && url.endsWith(".apk")
+    // URL allow-list and manifest parsing rules live in the Rust core
+    // (`updater.rs`); this object keeps only the Android download/install IO.
+    fun isSafeApkUrl(url: String): Boolean = WBoardRust.nativeIsSafeApkUrl(url)
 
     data class Info(
         val version: String,
@@ -46,20 +47,19 @@ object Updater {
     private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
 
     fun parseManifest(rawJson: String): Info {
-        val json = JSONObject(rawJson)
-        val notes = json.optJSONArray("notes")?.let { arr ->
-            (0 until arr.length()).mapNotNull { i ->
-                arr.optString(i).takeIf { it.isNotBlank() }
-            }
-        }.orEmpty()
+        val packed = WBoardRust.nativeParseManifest(rawJson)
+        if (packed.isEmpty()) {
+            throw IllegalArgumentException("Invalid update manifest")
+        }
+        val fields = packed.split(WBoardRust.SEP)
         return Info(
-            version = json.getString("version"),
-            versionCode = json.getLong("versionCode"),
-            apkUrl = json.getString("apkUrl"),
-            sizeBytes = json.optLong("sizeBytes", 0L),
-            sha256 = json.optString("sha256", ""),
-            releasedAt = json.optString("releasedAt", ""),
-            notes = notes
+            version = fields[0],
+            versionCode = fields[1].toLong(),
+            apkUrl = fields[2],
+            sizeBytes = fields[3].toLong(),
+            sha256 = fields[4],
+            releasedAt = fields[5],
+            notes = fields.drop(6)
         )
     }
 

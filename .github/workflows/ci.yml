@@ -19,6 +19,42 @@ jobs:
           java-version: "17"
           cache: gradle
 
+      - name: Set up Android SDK + NDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools platforms;android-36 build-tools;36.0.0 ndk;28.2.13676358 cmake;3.22.1
+
+      - name: Resolve NDK path
+        run: |
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi
+
+      - name: Install cargo-ndk
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+
+      - name: Cache Rust build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            crates/wboard-core/target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('crates/wboard-core/Cargo.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
+      - name: Test Rust core
+        run: cargo test --manifest-path crates/wboard-core/Cargo.toml
+
+      - name: Build Rust core for Android (arm64-v8a + armeabi-v7a)
+        run: cargo ndk -t arm64-v8a -t armeabi-v7a -o app/src/main/jniLibs build --release --manifest-path crates/wboard-core/Cargo.toml
+
       - name: Make gradlew executable
         run: chmod +x gradlew
 

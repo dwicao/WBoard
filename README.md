@@ -30,18 +30,34 @@ Minimalist, lightweight, privacy-first Android keyboard (IME) with native in-app
 
 ## Project Structure
 
-- `app/src/main/java/com/wboard/ime/ime/` — `WBoardImeService`, `WBoardKeyboardView`, `SuggestionStripView`, `KeyboardLayouts`
-- `app/src/main/java/com/wboard/ime/prediction/` — `IndonesianPredictionEngine`, `UserLexiconStore`
-- `app/src/main/java/com/wboard/ime/voice/` — `IndonesianVoiceController`, `IndonesianVoicePostProcessor`
-- `app/src/main/java/com/wboard/ime/privacy/` — `PrivacyGuard`
-- `app/src/main/java/com/wboard/ime/prefs/` — `WBoardPrefs`
-- `app/src/main/java/com/wboard/ime/ui/` — `MainActivity`, `SettingsActivity`, `KeyboardTheme`
+All application logic lives in a pure-Rust core; the Kotlin code is the thin
+Android framework shell (IME service, Activities, custom Views, file/network
+and audio IO) that every Android app needs, delegating decisions to Rust over
+JNI (`com.wboard.ime.bridge.WBoardRust`).
+
+- `crates/wboard-core/` — Rust core (`libwboard_core.so`): `prediction` (trie/bigram/shorthand/typo engine), `layouts`, `enter` (Enter-action resolver), `privacy` (field policy), `theme`, `prefs`, `clipboard`, `lexicon`, `voice_post`, `device`, `audio`, `updater`
+- `app/src/main/java/com/wboard/ime/bridge/` — `WBoardRust` JNI entry object
+- `app/src/main/java/com/wboard/ime/ime/` — `WBoardImeService`, `WBoardKeyboardView`, `SuggestionStripView` (shell facades over the Rust core)
+- `app/src/main/java/com/wboard/ime/prediction/` — `IndonesianPredictionEngine`, `UserLexiconStore` facades
+- `app/src/main/java/com/wboard/ime/voice/` — `IndonesianVoiceController`, Whisper glue (facades over Rust post-processing/audio helpers)
+- `app/src/main/java/com/wboard/ime/privacy/` — `PrivacyGuard` facade
+- `app/src/main/java/com/wboard/ime/prefs/` — `WBoardPrefs` (SharedPreferences storage; enum rules in Rust)
+- `app/src/main/java/com/wboard/ime/ui/` — `MainActivity`, `SettingsActivity`, `KeyboardTheme` facade
 - `app/src/main/assets/dict/` — Indonesian unigram, bigram, and shorthand TSV lexicons
+
+The keyboard's bottom strip (IME window background and navigation bar) is
+painted from the same Rust-resolved theme as the keys, and re-resolves live
+when the system day/night mode flips — dark mode never leaves a white bar.
 
 ## Build & Test
 
-Open `/sdcard/Projects/WBoard` in Android Studio or build with an Android SDK + JDK 17 environment:
+Builds run on GitHub Actions (`.github/workflows/ci.yml`): JDK 17 + Android
+SDK/NDK + Rust (`cargo test`, then `cargo ndk` for `arm64-v8a`/`armeabi-v7a`)
+feeding `./gradlew assembleRelease`. Tagging `v*` triggers the signed
+(AOSP testkey) release workflow. To build locally you need the same pieces:
 
 ```bash
+cargo test --manifest-path crates/wboard-core/Cargo.toml
+cargo ndk -t arm64-v8a -t armeabi-v7a -o app/src/main/jniLibs build --release --manifest-path crates/wboard-core/Cargo.toml
 ./gradlew testDebugUnitTest assembleDebug
 ```

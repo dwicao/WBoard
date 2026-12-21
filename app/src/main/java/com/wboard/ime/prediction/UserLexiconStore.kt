@@ -1,11 +1,13 @@
 package com.wboard.ime.prediction
 
 import android.content.Context
+import com.wboard.ime.bridge.WBoardRust
 import java.io.File
 
 /**
- * Stores opt-in locally learned words in private app-internal storage (never backed up,
- * hard-capped at MAX_ENTRIES, and wipeable in one tap).
+ * File shell for the opt-in learned-word lexicon. Parse/validate/prune/
+ * serialize rules live in Rust (`lexicon.rs`); this class only reads and
+ * writes the private `user_lexicon.tsv` file (never backed up).
  */
 class UserLexiconStore(context: Context) {
 
@@ -13,38 +15,30 @@ class UserLexiconStore(context: Context) {
 
     fun load(): MutableMap<String, Int> {
         val map = LinkedHashMap<String, Int>()
-        if (!file.exists()) return map
-        runCatching {
-            file.forEachLine(Charsets.UTF_8) { line ->
-                val tab = line.indexOf('\t')
-                if (tab > 0) {
-                    val word = line.substring(0, tab).trim().lowercase()
-                    val count = line.substring(tab + 1).trim().toIntOrNull() ?: 0
-                    if (word.length >= 2 && count > 0) {
-                        map[word] = count
-                    }
-                }
+        val text = readText() ?: return map
+        val packed = WBoardRust.nativeParseUserLexicon(text)
+        if (packed.isEmpty()) return map
+        for (record in packed.split(WBoardRust.SEP)) {
+            val tab = record.indexOf('\t')
+            if (tab <= 0) continue
+            val word = record.substring(0, tab)
+            val count = record.substring(tab + 1).toIntOrNull() ?: continue
+            if (word.length >= 2 && count > 0) {
+                map[word] = count
             }
         }
         return map
     }
 
     fun recordWord(word: String) {
-        val clean = word.trim().lowercase()
-        if (clean.length < 2 || clean.length > 36) return
-        if (!clean.all { it.isLetter() || it == '-' }) return
-
-        val current = load()
-        current[clean] = (current[clean] ?: 0) + 1
-        val pruned = if (current.size > MAX_ENTRIES) {
-            current.entries
-                .sortedByDescending { it.value }
-                .take(MAX_ENTRIES)
-                .associate { it.key to it.value }
-        } else {
-            current
+        val current = readText().orEmpty()
+        val updated = WBoardRust.nativeRecordUserLexicon(current, word)
+        if (updated.isEmpty()) return
+        runCatching {
+            file.bufferedWriter(Charsets.UTF_8).use { writer ->
+                writer.write(updated)
+            }
         }
-        save(pruned)
     }
 
     fun clear(): Int {
@@ -55,18 +49,12 @@ class UserLexiconStore(context: Context) {
         return count
     }
 
-    private fun save(map: Map<String, Int>) {
-        runCatching {
-            file.bufferedWriter(Charsets.UTF_8).use { writer ->
-                for ((word, count) in map) {
-                    writer.write("$word\t$count\n")
-                }
-            }
-        }
+    private fun readText(): String? {
+        if (!file.exists()) return null
+        return runCatching { file.readText(Charsets.UTF_8) }.getOrNull()
     }
 
     companion object {
         private const val FILE_NAME = "user_lexicon.tsv"
-        private const val MAX_ENTRIES = 500
     }
 }

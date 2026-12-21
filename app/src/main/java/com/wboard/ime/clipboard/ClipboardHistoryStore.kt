@@ -1,36 +1,48 @@
 package com.wboard.ime.clipboard
 
-/**
- * Strictly in-memory (RAM-only) clipboard history for the current IME session.
- * Never persisted to disk and automatically skips sensitive clips (e.g. password managers).
- */
-class ClipboardHistoryStore(private val maxItems: Int = DEFAULT_MAX_ITEMS) {
+import com.wboard.ime.bridge.WBoardRust
 
-    private val entries = ArrayDeque<String>(maxItems)
+/**
+ * Shell facade over the Rust in-memory clipboard store (`clipboard.rs`):
+ * MRU ordering, caps, and sensitive-clip rejection run in Rust behind a JNI
+ * handle; the store is still strictly RAM-only for the IME session.
+ */
+class ClipboardHistoryStore(private val maxItems: Int = DEFAULT_MAX_ITEMS) : AutoCloseable {
+
+    private val handle: Long = WBoardRust.nativeClipboardCreate(maxItems)
 
     @Synchronized
     fun recordClip(rawText: String?, isSensitive: Boolean = false): Boolean {
-        if (isSensitive) return false
-        val text = rawText?.takeIf { it.isNotBlank() && it.length <= MAX_CLIP_CHARS } ?: return false
-        entries.remove(text)
-        entries.addFirst(text)
-        while (entries.size > maxItems) {
-            entries.removeLast()
-        }
-        return true
+        if (handle == 0L || rawText == null) return false
+        return WBoardRust.nativeClipboardRecord(handle, rawText, isSensitive)
     }
 
     @Synchronized
-    fun items(): List<String> = entries.toList()
+    fun items(): List<String> {
+        if (handle == 0L) return emptyList()
+        val packed = WBoardRust.nativeClipboardItems(handle)
+        if (packed.isEmpty()) return emptyList()
+        return packed.split(WBoardRust.SEP)
+    }
 
     @Synchronized
     fun remove(text: String) {
-        entries.remove(text)
+        if (handle != 0L) {
+            WBoardRust.nativeClipboardRemove(handle, text)
+        }
     }
 
     @Synchronized
     fun clear() {
-        entries.clear()
+        if (handle != 0L) {
+            WBoardRust.nativeClipboardClear(handle)
+        }
+    }
+
+    override fun close() {
+        if (handle != 0L) {
+            WBoardRust.nativeClipboardFree(handle)
+        }
     }
 
     companion object {

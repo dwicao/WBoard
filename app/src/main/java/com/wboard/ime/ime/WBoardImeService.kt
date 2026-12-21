@@ -5,6 +5,8 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
+import android.content.res.Configuration
+import android.graphics.drawable.ColorDrawable
 import android.inputmethodservice.InputMethodService
 import android.os.Build
 import android.os.Handler
@@ -18,6 +20,7 @@ import android.view.inputmethod.InputConnection
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import com.wboard.ime.R
 import com.wboard.ime.clipboard.ClipboardHistoryStore
@@ -50,6 +53,7 @@ class WBoardImeService : InputMethodService(),
     private val clipboardStore = ClipboardHistoryStore()
 
     private var rootContainer: LinearLayout? = null
+    private var keyboardStack: FrameLayout? = null
     private var suggestionStrip: SuggestionStripView? = null
     private var keyboardView: WBoardKeyboardView? = null
     private var clipboardPanel: ClipboardPanelView? = null
@@ -168,6 +172,7 @@ class WBoardImeService : InputMethodService(),
         keyboardView = kb
         clipboardPanel = clipPanel
         rootContainer = container
+        keyboardStack = stack
         applyPreferencesAndTheme()
         return container
     }
@@ -232,12 +237,23 @@ class WBoardImeService : InputMethodService(),
         }
     }
 
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        // System day/night flipped while the keyboard is visible: an AUTO
+        // theme must re-resolve immediately (including IME window and
+        // navigation-bar colors) instead of leaving the bottom of the
+        // keyboard painted with the previous mode's colors.
+        applyPreferencesAndTheme()
+    }
+
     override fun onDestroy() {
         prefs.unregisterListener(prefListener)
         clipboardManager?.removePrimaryClipChangedListener(clipChangedListener)
         clipboardStore.clear()
+        clipboardStore.close()
         voiceController.destroy()
         bgExecutor.shutdownNow()
+        predictionEngine.close()
         super.onDestroy()
     }
 
@@ -806,6 +822,8 @@ class WBoardImeService : InputMethodService(),
     private fun applyPreferencesAndTheme() {
         currentTheme = KeyboardTheme.resolve(this, prefs.themeMode)
         rootContainer?.setBackgroundColor(currentTheme.background)
+        keyboardStack?.setBackgroundColor(currentTheme.background)
+        applyThemeToWindow(currentTheme)
         suggestionStrip?.apply {
             applyTheme(currentTheme)
             setPolicyState(passwordMode = fieldPolicy.isPasswordOrSensitive)
@@ -819,6 +837,26 @@ class WBoardImeService : InputMethodService(),
             }
         }
         refreshKeyboardView()
+    }
+
+    /**
+     * Paints everything *around* the input view with the keyboard theme:
+     * the IME window background, its decor view, and the navigation bar.
+     * Without this, the strip below the keyboard (the gesture-navigation
+     * inset area) keeps the platform-default window color — white — even
+     * in dark mode. Icon appearance follows the theme's dark flag.
+     */
+    private fun applyThemeToWindow(theme: KeyboardTheme) {
+        runCatching {
+            val win = window ?: return
+            win.setBackgroundDrawable(ColorDrawable(theme.background))
+            win.decorView.setBackgroundColor(theme.background)
+            win.navigationBarColor = theme.background
+            WindowCompat.getInsetsController(win, win.decorView).apply {
+                isAppearanceLightNavigationBars = !theme.isDark
+                isAppearanceLightStatusBars = !theme.isDark
+            }
+        }
     }
 
     private fun refreshKeyboardView() {

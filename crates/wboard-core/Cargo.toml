@@ -1,0 +1,21 @@
+[package]
+name = "wboard-core"
+version = "1.0.9"
+edition = "2021"
+description = "WBoard core logic: Indonesian prediction engine, keyboard layouts, privacy guard, theming, voice post-processing. Pure Rust; Android shell talks to it over JNI."
+license = "MIT"
+
+[lib]
+name = "wboard_core"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+jni = "0.21.1"
+serde_json = "1.0"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+panic = "unwind"

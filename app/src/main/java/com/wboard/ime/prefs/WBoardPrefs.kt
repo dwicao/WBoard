@@ -2,6 +2,7 @@ package com.wboard.ime.prefs
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.wboard.ime.bridge.WBoardRust
 
 /**
  * Privacy-first local preferences stored strictly in private app SharedPreferences.
@@ -12,6 +13,8 @@ class WBoardPrefs(context: Context) {
     private val prefs: SharedPreferences =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
+    // Key mapping, fallbacks, and height scales are resolved by the Rust
+    // core (`prefs.rs`); these enums are the shell-side representations.
     enum class ThemeMode(val key: String, val label: String) {
         AUTO("auto", "System Default"),
         LIGHT("light", "Light Minimal"),
@@ -20,18 +23,21 @@ class WBoardPrefs(context: Context) {
 
         companion object {
             fun fromKey(key: String?): ThemeMode =
-                entries.firstOrNull { it.key == key } ?: AUTO
+                entries.getOrElse(WBoardRust.nativeThemeModeFromKey(key ?: "")) { AUTO }
         }
     }
 
-    enum class HeightPreset(val key: String, val label: String, val scale: Float) {
-        COMPACT("compact", "Compact", 0.88f),
-        NORMAL("normal", "Normal", 1.0f),
-        TALL("tall", "Tall", 1.14f);
+    enum class HeightPreset(val key: String, val label: String) {
+        COMPACT("compact", "Compact"),
+        NORMAL("normal", "Normal"),
+        TALL("tall", "Tall");
+
+        val scale: Float
+            get() = WBoardRust.nativeHeightScale(ordinal)
 
         companion object {
             fun fromKey(key: String?): HeightPreset =
-                entries.firstOrNull { it.key == key } ?: NORMAL
+                entries.getOrElse(WBoardRust.nativeHeightFromKey(key ?: "")) { NORMAL }
         }
     }
 

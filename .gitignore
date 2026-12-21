@@ -11,3 +11,8 @@
 app/.cxx_deps
 *.jks
 *.keystore
+
+# Rust core (crates/wboard-core): build outputs are produced by CI
+target/
+crates/wboard-core/target/
+app/src/main/jniLibs/

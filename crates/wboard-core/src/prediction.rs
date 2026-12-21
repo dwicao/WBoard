@@ -1,0 +1,1019 @@
+//! High-speed, low-memory, 100% on-device Indonesian text prediction.
+//! Ported 1:1 from `IndonesianPredictionEngine`:
+//! - compact arena Trie with Best-First Top-K prefix retrieval
+//! - next-word bigram prediction (also ranks prefix completions by context)
+//! - dynamic Indonesian clitic/suffix completion (-nya, -ku, -mu, ...)
+//! - shorthand expansion (yg -> yang, tdk -> tidak, ...)
+//! - QWERTY-proximity weighted Damerau-Levenshtein typo correction
+//! - optional learned-word boosting
+
+use std::cmp::Ordering;
+use std::collections::{BinaryHeap, HashMap, HashSet};
+
+const BASE_USER_FREQ: i32 = 650;
+const FUZZY_MIN_FREQ: i32 = 300;
+const AUTO_COMMIT_MAX_DIST: f64 = 1.15;
+const MAX_BEST_FIRST_VISITS: usize = 1200;
+const BIGRAM_BOOST_MULTIPLIER: i32 = 6;
+
+const INDONESIAN_CLITICS: [&str; 7] = ["nya", "ku", "mu", "lah", "kah", "pun", "kan"];
+const DEFAULT_STARTERS: [&str; 3] = ["saya", "selamat", "halo"];
+const DEFAULT_CONNECTORS: [&str; 3] = ["yang", "dan", "di"];
+
+fn adjacent_keys(ch: char) -> &'static str {
+    match ch {
+        'q' => "wa",
+        'w' => "qesa",
+        'e' => "wrsd",
+        'r' => "etdf",
+        't' => "ryfg",
+        'y' => "tugh",
+        'u' => "yihj",
+        'i' => "uojk",
+        'o' => "ipkl",
+        'p' => "ol",
+        'a' => "qwsz",
+        's' => "awedxz",
+        'd' => "serfcx",
+        'f' => "drtgvc",
+        'g' => "ftyhbv",
+        'h' => "gyujnb",
+        'j' => "huikmn",
+        'k' => "jiolm",
+        'l' => "kop",
+        'z' => "asx",
+        'x' => "zsdc",
+        'c' => "xdfv",
+        'v' => "cfgb",
+        'b' => "vghn",
+        'n' => "bhjm",
+        'm' => "njk",
+        _ => "",
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WordEntry {
+    pub word: String,
+    pub freq: i32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Suggestion {
+    pub text: String,
+    pub is_correction: bool,
+    pub is_verbatim: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct PredictionResult {
+    pub suggestions: Vec<Suggestion>,
+    pub auto_commit_candidate: Option<String>,
+}
+
+#[derive(Debug, Default)]
+struct TrieNode {
+    /// (char, child node index), kept sorted by char for binary search —
+    /// same layout as the Kotlin node's parallel sorted arrays.
+    children: Vec<(char, usize)>,
+    word: Option<String>,
+    freq: i32,
+    max_subtree_freq: i32,
+}
+
+impl TrieNode {
+    fn clear(&mut self) {
+        self.children.clear();
+        self.word = None;
+        self.freq = 0;
+        self.max_subtree_freq = 0;
+    }
+}
+
+#[derive(Default)]
+pub struct IndonesianPredictionEngine {
+    nodes: Vec<TrieNode>,
+    lexicon: HashMap<String, i32>,
+    words_by_length: HashMap<usize, Vec<WordEntry>>,
+    bigrams: HashMap<String, Vec<WordEntry>>,
+    shorthands: HashMap<String, String>,
+    user_words: HashMap<String, i32>,
+    is_loaded: bool,
+}
+
+fn char_len(s: &str) -> usize {
+    s.chars().count()
+}
+
+fn harden_word(raw: &str) -> String {
+    raw.trim().to_lowercase()
+}
+
+impl IndonesianPredictionEngine {
+    pub fn new() -> IndonesianPredictionEngine {
+        IndonesianPredictionEngine {
+            nodes: vec![TrieNode::default()],
+            ..Default::default()
+        }
+    }
+
+    pub fn is_loaded(&self) -> bool {
+        self.is_loaded
+    }
+
+    pub fn load_from_texts(
+        &mut self,
+        unigrams: &str,
+        bigrams: Option<&str>,
+        shorthands: Option<&str>,
+    ) {
+        self.clear_base();
+
+        for raw in unigrams.lines() {
+            let line = raw.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let Some(tab) = line.find('\t') else {
+                continue;
+            };
+            if tab == 0 {
+                continue;
+            }
+            let word = harden_word(&line[..tab]);
+            let Ok(freq) = line[tab + 1..].trim().parse::<i32>() else {
+                continue;
+            };
+            if !word.is_empty() && freq > 0 {
+                self.insert_word(&word, freq, freq >= FUZZY_MIN_FREQ);
+            }
+        }
+
+        if let Some(bigram_text) = bigrams {
+            let mut grouped: HashMap<String, Vec<WordEntry>> = HashMap::new();
+            for raw in bigram_text.lines() {
+                let line = raw.trim();
+                if line.is_empty() || line.starts_with('#') {
+                    continue;
+                }
+                let parts: Vec<&str> = line.split('\t').collect();
+                if parts.len() < 3 {
+                    continue;
+                }
+                let w1 = harden_word(parts[0]);
+                let w2 = harden_word(parts[1]);
+                let Ok(freq) = parts[2].trim().parse::<i32>() else {
+                    continue;
+                };
+                if !w1.is_empty() && !w2.is_empty() && freq > 0 {
+                    grouped.entry(w1).or_default().push(WordEntry { word: w2, freq });
+                }
+            }
+            for (key, mut list) in grouped {
+                list.sort_by(|a, b| b.freq.cmp(&a.freq));
+                list.truncate(6);
+                self.bigrams.insert(key, list);
+            }
+        }
+
+        if let Some(shorthand_text) = shorthands {
+            for raw in shorthand_text.lines() {
+                let line = raw.trim();
+                if line.is_empty() || line.starts_with('#') {
+                    continue;
+                }
+                let Some(tab) = line.find('\t') else {
+                    continue;
+                };
+                if tab == 0 {
+                    continue;
+                }
+                let short_form = harden_word(&line[..tab]);
+                let full_form = harden_word(&line[tab + 1..]);
+                if !short_form.is_empty() && !full_form.is_empty() {
+                    self.shorthands.insert(short_form, full_form);
+                }
+            }
+        }
+
+        self.is_loaded = true;
+    }
+
+    pub fn set_user_words(&mut self, words: &[(String, i32)]) {
+        self.user_words.clear();
+        for (raw_word, count) in words {
+            let w = raw_word.trim().to_lowercase();
+            if char_len(&w) >= 2 && *count > 0 {
+                self.user_words.insert(w.clone(), *count);
+                let boosted = self
+                    .lexicon
+                    .get(&w)
+                    .copied()
+                    .unwrap_or(BASE_USER_FREQ)
+                    + count * 40;
+                self.insert_word(&w, boosted, true);
+            }
+        }
+    }
+
+    pub fn record_user_word(&mut self, word: &str) {
+        let clean = word.trim().to_lowercase();
+        if char_len(&clean) < 2
+            || !clean.chars().all(|c| c.is_alphabetic() || c == '-')
+        {
+            return;
+        }
+        let next_count = self.user_words.get(&clean).copied().unwrap_or(0) + 1;
+        self.user_words.insert(clean.clone(), next_count);
+        let boosted = self.lexicon.get(&clean).copied().unwrap_or(BASE_USER_FREQ) + 50;
+        self.insert_word(&clean, boosted, true);
+    }
+
+    pub fn clear_user_words(&mut self) {
+        // Faithful to Kotlin: only the boost counts are dropped; words
+        // already inserted into the trie keep their boosted frequency.
+        self.user_words.clear();
+    }
+
+    pub fn suggest(
+        &self,
+        composing: &str,
+        previous_word: Option<&str>,
+        max_results: usize,
+        enable_shorthand: bool,
+        enable_autocorrect: bool,
+    ) -> PredictionResult {
+        if max_results == 0 {
+            return PredictionResult {
+                suggestions: Vec::new(),
+                auto_commit_candidate: None,
+            };
+        }
+
+        let trimmed = composing.trim();
+        if trimmed.is_empty() {
+            return self.suggest_next_word(previous_word, max_results);
+        }
+
+        let lower = trimmed.to_lowercase();
+        let mut suggestions: Vec<Suggestion> = Vec::with_capacity(max_results);
+        let mut seen: HashSet<String> = HashSet::new();
+
+        // 1. Shorthand expansion check (e.g., yg -> yang, tdk -> tidak)
+        let shorthand_target: Option<String> = if enable_shorthand {
+            self.shorthands.get(&lower).cloned()
+        } else {
+            None
+        };
+        if let Some(target) = &shorthand_target {
+            let cased = apply_case(target, trimmed);
+            suggestions.push(Suggestion {
+                text: cased.clone(),
+                is_correction: enable_autocorrect,
+                is_verbatim: false,
+            });
+            seen.insert(cased.to_lowercase());
+            if suggestions.len() < max_results && seen.insert(lower.clone()) {
+                suggestions.push(Suggestion {
+                    text: trimmed.to_string(),
+                    is_correction: false,
+                    is_verbatim: true,
+                });
+            }
+        }
+
+        // Bigram followers of the previous word boost both prefix
+        // completions and fuzzy corrections below.
+        let follower_freq = self.follower_freq_for(previous_word);
+
+        // 2. Best-First Top-K prefix completions from Trie
+        let exact_known = self.lexicon.contains_key(&lower) || self.user_words.contains_key(&lower);
+        let mut prefix_candidates = self.collect_prefix_best_first(&lower, 48);
+        // Stable sort: exact match first, then effective freq + bigram boost.
+        prefix_candidates.sort_by(|a, b| {
+            let a_exact = a.word == lower;
+            let b_exact = b.word == lower;
+            b_exact
+                .cmp(&a_exact)
+                .then_with(|| {
+                    let fa = self.effective_freq(&a.word, a.freq)
+                        + follower_freq.get(&a.word).copied().unwrap_or(0)
+                            * BIGRAM_BOOST_MULTIPLIER;
+                    let fb = self.effective_freq(&b.word, b.freq)
+                        + follower_freq.get(&b.word).copied().unwrap_or(0)
+                            * BIGRAM_BOOST_MULTIPLIER;
+                    fb.cmp(&fa)
+                })
+                .then_with(|| match a.word.cmp(&b.word) {
+                    Ordering::Equal => Ordering::Equal,
+                    // Kotlin's sortedWith is stable over heap order; ties are
+                    // already arbitrary there, so no extra rule is needed.
+                    _ => Ordering::Equal,
+                })
+        });
+
+        for entry in &prefix_candidates {
+            if suggestions.len() >= max_results {
+                break;
+            }
+            let cased = apply_case(&entry.word, trimmed);
+            if seen.insert(cased.to_lowercase()) {
+                suggestions.push(Suggestion {
+                    text: cased,
+                    is_correction: false,
+                    is_verbatim: false,
+                });
+            }
+        }
+
+        // 3. Dynamic Indonesian clitic / suffix completion (e.g., laptopn -> laptopnya)
+        let mut has_clitic_candidate = false;
+        if suggestions.len() < max_results && char_len(&lower) >= 4 {
+            let clitics = self.collect_clitic_matches(&lower, max_results - suggestions.len());
+            for c in clitics {
+                if suggestions.len() >= max_results {
+                    break;
+                }
+                let cased = apply_case(&c, trimmed);
+                if seen.insert(cased.to_lowercase()) {
+                    suggestions.push(Suggestion {
+                        text: cased,
+                        is_correction: false,
+                        is_verbatim: false,
+                    });
+                    has_clitic_candidate = true;
+                }
+            }
+        }
+
+        // 4. Fuzzy typo correction if no exact word match
+        let mut fuzzy_best: Option<String> = None;
+        if !exact_known
+            && !has_clitic_candidate
+            && shorthand_target.is_none()
+            && char_len(&lower) >= 2
+        {
+            let fuzzy_matches = self.find_fuzzy_matches(&lower, max_results, &follower_freq);
+            if let Some((top_word, top_dist)) = fuzzy_matches.first() {
+                let top_fuzzy = apply_case(top_word, trimmed);
+                if enable_autocorrect
+                    && prefix_candidates.is_empty()
+                    && *top_dist <= AUTO_COMMIT_MAX_DIST
+                {
+                    fuzzy_best = Some(top_fuzzy.clone());
+                }
+                if prefix_candidates.is_empty() {
+                    for (word, _) in &fuzzy_matches {
+                        if suggestions.len() >= max_results {
+                            break;
+                        }
+                        let cased = apply_case(word, trimmed);
+                        if seen.insert(cased.to_lowercase()) {
+                            suggestions.push(Suggestion {
+                                text: cased,
+                                is_correction: true,
+                                is_verbatim: false,
+                            });
+                        }
+                    }
+                } else if suggestions.len() < max_results
+                    && seen.insert(top_fuzzy.to_lowercase())
+                {
+                    suggestions.push(Suggestion {
+                        text: top_fuzzy,
+                        is_correction: true,
+                        is_verbatim: false,
+                    });
+                }
+            }
+        }
+
+        let auto_commit = if !enable_autocorrect {
+            None
+        } else if let Some(target) = &shorthand_target {
+            Some(apply_case(target, trimmed))
+        } else {
+            fuzzy_best
+        };
+
+        // Keep the verbatim typed word reachable as a chip whenever it is
+        // not a known word and autocorrect is about to replace it (or is
+        // disabled entirely, e.g. search fields), and whenever no candidate
+        // matched at all (unknown names/brands/queries).
+        let keep_verbatim = !exact_known
+            && char_len(trimmed) >= 2
+            && !suggestions
+                .iter()
+                .any(|s| s.text.eq_ignore_ascii_case(trimmed))
+            && (auto_commit.is_some()
+                || (!enable_autocorrect && prefix_candidates.is_empty())
+                || suggestions.is_empty());
+        if keep_verbatim {
+            if suggestions.len() < max_results {
+                suggestions.push(Suggestion {
+                    text: trimmed.to_string(),
+                    is_correction: false,
+                    is_verbatim: true,
+                });
+            } else if suggestions.len() >= 2 {
+                let last = suggestions.len() - 1;
+                suggestions[last] = Suggestion {
+                    text: trimmed.to_string(),
+                    is_correction: false,
+                    is_verbatim: true,
+                };
+            }
+        }
+
+        suggestions.truncate(max_results);
+        PredictionResult {
+            suggestions,
+            auto_commit_candidate: auto_commit,
+        }
+    }
+
+    fn suggest_next_word(&self, previous_word: Option<&str>, max_results: usize) -> PredictionResult {
+        let has_prev = previous_word.map(|w| !w.trim().is_empty()).unwrap_or(false);
+        let mut result: Vec<Suggestion> = Vec::with_capacity(max_results);
+        let mut seen: HashSet<String> = HashSet::new();
+
+        let mut followers: Vec<(String, i32)> = self
+            .follower_freq_for(previous_word)
+            .into_iter()
+            .collect();
+        followers.sort_by(|a, b| b.1.cmp(&a.1));
+        for (word, _) in followers {
+            if result.len() >= max_results {
+                break;
+            }
+            if seen.insert(word.clone()) {
+                result.push(Suggestion {
+                    text: word,
+                    is_correction: false,
+                    is_verbatim: false,
+                });
+            }
+        }
+
+        let fallbacks: &[&str] = if has_prev {
+            &DEFAULT_CONNECTORS
+        } else {
+            &DEFAULT_STARTERS
+        };
+        for word in fallbacks {
+            if result.len() >= max_results {
+                break;
+            }
+            if seen.insert((*word).to_string()) {
+                result.push(Suggestion {
+                    text: (*word).to_string(),
+                    is_correction: false,
+                    is_verbatim: false,
+                });
+            }
+        }
+
+        PredictionResult {
+            suggestions: result,
+            auto_commit_candidate: None,
+        }
+    }
+
+    /// Bigram followers for `previous_word`, merging every normalized form
+    /// of it: the word itself, its shorthand expansion, and its
+    /// clitic-stem when that stem has bigrams. Frequencies merge by max.
+    fn follower_freq_for(&self, previous_word: Option<&str>) -> HashMap<String, i32> {
+        let Some(raw_prev) = previous_word else {
+            return HashMap::new();
+        };
+        let prev = raw_prev.trim().to_lowercase();
+        if prev.is_empty() {
+            return HashMap::new();
+        }
+
+        let mut forms: Vec<String> = vec![prev.clone()];
+        if let Some(expanded) = self.shorthands.get(&prev) {
+            if expanded != &prev {
+                forms.push(expanded.clone());
+            }
+        }
+        let prev_chars: Vec<char> = prev.chars().collect();
+        for suffix in INDONESIAN_CLITICS {
+            let suffix_len = suffix.chars().count();
+            if prev_chars.len() > suffix_len + 2
+                && prev.ends_with(suffix)
+            {
+                let stem: String = prev_chars[..prev_chars.len() - suffix_len]
+                    .iter()
+                    .collect();
+                if self.bigrams.contains_key(&stem) {
+                    forms.push(stem);
+                    break;
+                }
+            }
+        }
+
+        let mut out: HashMap<String, i32> = HashMap::new();
+        for form in &forms {
+            if let Some(entries) = self.bigrams.get(form) {
+                for entry in entries {
+                    let existing = out.get(&entry.word).copied();
+                    if existing.is_none() || entry.freq > existing.unwrap() {
+                        out.insert(entry.word.clone(), entry.freq);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    fn clear_base(&mut self) {
+        for node in self.nodes.iter_mut() {
+            node.clear();
+        }
+        self.lexicon.clear();
+        self.words_by_length.clear();
+        self.bigrams.clear();
+        self.shorthands.clear();
+    }
+
+    fn insert_word(&mut self, word: &str, freq: i32, index_for_fuzzy: bool) {
+        let prev_freq = self.lexicon.get(word).copied();
+        if let Some(prev) = prev_freq {
+            if prev >= freq {
+                return;
+            }
+        }
+        let is_new = prev_freq.is_none();
+        self.lexicon.insert(word.to_string(), freq);
+
+        if freq > self.nodes[0].max_subtree_freq {
+            self.nodes[0].max_subtree_freq = freq;
+        }
+        let mut node_idx = 0usize;
+        for ch in word.chars() {
+            node_idx = self.get_or_insert_child(node_idx, ch);
+            if freq > self.nodes[node_idx].max_subtree_freq {
+                self.nodes[node_idx].max_subtree_freq = freq;
+            }
+        }
+        self.nodes[node_idx].word = Some(word.to_string());
+        self.nodes[node_idx].freq = freq;
+
+        if is_new && index_for_fuzzy {
+            self.words_by_length
+                .entry(char_len(word))
+                .or_default()
+                .push(WordEntry {
+                    word: word.to_string(),
+                    freq,
+                });
+        }
+    }
+
+    fn get_or_insert_child(&mut self, node_idx: usize, ch: char) -> usize {
+        let children = &self.nodes[node_idx].children;
+        let pos = match children.binary_search_by(|(c, _)| c.cmp(&ch)) {
+            Ok(found) => return children[found].1,
+            Err(insert_pos) => insert_pos,
+        };
+        let new_idx = self.nodes.len();
+        self.nodes.push(TrieNode::default());
+        self.nodes[node_idx].children.insert(pos, (ch, new_idx));
+        new_idx
+    }
+
+    fn get_child(&self, node_idx: usize, ch: char) -> Option<usize> {
+        self.nodes[node_idx]
+            .children
+            .binary_search_by(|(c, _)| c.cmp(&ch))
+            .ok()
+            .map(|found| self.nodes[node_idx].children[found].1)
+    }
+
+    fn effective_freq(&self, word: &str, base_freq: i32) -> i32 {
+        base_freq + self.user_words.get(word).copied().unwrap_or(0) * 180
+    }
+
+    fn collect_prefix_best_first(&self, prefix: &str, limit: usize) -> Vec<WordEntry> {
+        let mut node_idx = 0usize;
+        for ch in prefix.chars() {
+            match self.get_child(node_idx, ch) {
+                Some(next) => node_idx = next,
+                None => return Vec::new(),
+            }
+        }
+
+        #[derive(Eq, PartialEq)]
+        struct QueueItem {
+            max_subtree_freq: i32,
+            node: usize,
+        }
+        impl Ord for QueueItem {
+            fn cmp(&self, other: &Self) -> Ordering {
+                self.max_subtree_freq.cmp(&other.max_subtree_freq)
+            }
+        }
+        impl PartialOrd for QueueItem {
+            fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+                Some(self.cmp(other))
+            }
+        }
+
+        let mut out: Vec<WordEntry> = Vec::with_capacity(limit);
+        let mut pq: BinaryHeap<QueueItem> = BinaryHeap::new();
+        pq.push(QueueItem {
+            max_subtree_freq: self.nodes[node_idx].max_subtree_freq,
+            node: node_idx,
+        });
+
+        let mut visits = 0usize;
+        while let Some(cur) = pq.pop() {
+            visits += 1;
+            if visits > MAX_BEST_FIRST_VISITS {
+                break;
+            }
+            if out.len() >= limit {
+                if cur.max_subtree_freq <= out.last().unwrap().freq {
+                    break;
+                }
+            }
+            let node = &self.nodes[cur.node];
+            if let Some(w) = &node.word {
+                let entry = WordEntry {
+                    word: w.clone(),
+                    freq: self.effective_freq(w, node.freq),
+                };
+                out.push(entry);
+                if out.len() > limit {
+                    out.sort_by(|a, b| b.freq.cmp(&a.freq));
+                    out.pop();
+                } else if out.len() == limit {
+                    out.sort_by(|a, b| b.freq.cmp(&a.freq));
+                }
+            }
+            for &(_, child_idx) in &self.nodes[cur.node].children {
+                let child_max = self.nodes[child_idx].max_subtree_freq;
+                if out.len() < limit || child_max > out.last().unwrap().freq {
+                    pq.push(QueueItem {
+                        max_subtree_freq: child_max,
+                        node: child_idx,
+                    });
+                }
+            }
+        }
+        out
+    }
+
+    fn collect_clitic_matches(&self, lower: &str, limit: usize) -> Vec<String> {
+        if limit == 0 {
+            return Vec::new();
+        }
+        let chars: Vec<char> = lower.chars().collect();
+        let len = chars.len();
+        let mut out: Vec<String> = Vec::with_capacity(limit);
+        let max_suffix_len = 3usize;
+        let min_stem_len = 3usize;
+        let start_split = min_stem_len.max(len.saturating_sub(max_suffix_len));
+        if len == 0 {
+            return out;
+        }
+        let mut split = len - 1;
+        loop {
+            if split < start_split {
+                break;
+            }
+            let stem: String = chars[..split].iter().collect();
+            if self.lexicon.contains_key(&stem) || self.user_words.contains_key(&stem) {
+                let tail: String = chars[split..].iter().collect();
+                for clitic in INDONESIAN_CLITICS {
+                    if clitic.starts_with(&tail) {
+                        out.push(format!("{stem}{clitic}"));
+                        if out.len() >= limit {
+                            return out;
+                        }
+                    }
+                }
+            }
+            if split == start_split || split == 0 {
+                break;
+            }
+            split -= 1;
+        }
+        out
+    }
+
+    fn find_fuzzy_matches(
+        &self,
+        query: &str,
+        limit: usize,
+        follower_freq: &HashMap<String, i32>,
+    ) -> Vec<(String, f64)> {
+        let query_chars: Vec<char> = query.chars().collect();
+        let len = query_chars.len();
+        // Longer words tolerate two weighted edits as *suggestions*; the
+        // stricter AUTO_COMMIT_MAX_DIST still guards what Space commits.
+        let max_weighted_dist = if len <= 3 {
+            1.05
+        } else if len <= 5 {
+            1.65
+        } else {
+            2.2
+        };
+        let mut scored: Vec<(String, f64, f64)> = Vec::new();
+
+        let min_target_len = if len >= 6 {
+            (len - 2).max(2)
+        } else {
+            (len - 1).max(2)
+        };
+        let max_target_len = if len >= 6 { len + 2 } else { len + 1 };
+        for target_len in min_target_len..=max_target_len {
+            let Some(bucket) = self.words_by_length.get(&target_len) else {
+                continue;
+            };
+            for entry in bucket {
+                let word_chars: Vec<char> = entry.word.chars().collect();
+                if (word_chars.len() as i32 - len as i32).abs() > 2 {
+                    continue;
+                }
+                if len >= 3
+                    && word_chars.len() >= 2
+                    && word_chars[0] != query_chars[0]
+                    && word_chars[1] != query_chars[1]
+                    && word_chars[0] != query_chars[1]
+                {
+                    continue;
+                }
+                let dist =
+                    weighted_damerau_levenshtein(&query_chars, &word_chars, max_weighted_dist);
+                if dist <= max_weighted_dist {
+                    let boosted_freq = self.effective_freq(&entry.word, entry.freq)
+                        + follower_freq.get(&entry.word).copied().unwrap_or(0)
+                            * BIGRAM_BOOST_MULTIPLIER;
+                    let rank_score = boosted_freq as f64 / (1.0 + dist * 4.5);
+                    scored.push((entry.word.clone(), dist, rank_score));
+                }
+            }
+        }
+
+        scored.sort_by(|a, b| b.2.partial_cmp(&a.2).unwrap_or(Ordering::Equal));
+        scored.truncate(limit);
+        scored.into_iter().map(|(w, d, _)| (w, d)).collect()
+    }
+}
+
+pub fn weighted_damerau_levenshtein(a: &[char], b: &[char], limit: f64) -> f64 {
+    let n = a.len();
+    let m = b.len();
+    let mut dp = vec![vec![0.0f64; m + 1]; n + 1];
+    for i in 0..=n {
+        dp[i][0] = i as f64;
+    }
+    for j in 0..=m {
+        dp[0][j] = j as f64;
+    }
+
+    for i in 1..=n {
+        let mut row_min = f64::MAX;
+        for j in 1..=m {
+            let sub_cost = if a[i - 1] == b[j - 1] {
+                0.0
+            } else if adjacent_keys(a[i - 1]).contains(b[j - 1]) {
+                0.45
+            } else {
+                1.0
+            };
+            let mut best = (dp[i - 1][j] + 1.0)
+                .min(dp[i][j - 1] + 1.0)
+                .min(dp[i - 1][j - 1] + sub_cost);
+            if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
+                best = best.min(dp[i - 2][j - 2] + 0.55);
+            }
+            dp[i][j] = best;
+            if best < row_min {
+                row_min = best;
+            }
+        }
+        if row_min > limit + 1.0 {
+            return limit + 1.0;
+        }
+    }
+    dp[n][m]
+}
+
+pub fn apply_case(candidate: &str, typed: &str) -> String {
+    if typed.is_empty() {
+        return candidate.to_string();
+    }
+    let letters: Vec<char> = typed.chars().filter(|c| c.is_alphabetic()).collect();
+    if letters.is_empty() {
+        return candidate.to_string();
+    }
+    if letters.len() > 1 && letters.iter().all(|c| c.is_uppercase()) {
+        return candidate.to_uppercase();
+    }
+    if typed.chars().next().map(|c| c.is_uppercase()).unwrap_or(false) {
+        let mut out = String::with_capacity(candidate.len());
+        let mut first = true;
+        for ch in candidate.chars() {
+            if first {
+                out.extend(ch.to_uppercase());
+                first = false;
+            } else {
+                out.push(ch);
+            }
+        }
+        return out;
+    }
+    candidate.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn engine() -> IndonesianPredictionEngine {
+        let mut engine = IndonesianPredictionEngine::new();
+        engine.load_from_texts(
+            "yang\t9800\nselamat\t5000\npagi\t4800\nmalam\t4500\ntidak\t8700\nterima\t4900\nkasih\t4880\nsaya\t8600\nselalu\t4200\nselesai\t2700\ngue\t8400\ngw\t8300\ngak\t8600\nmager\t6900\ngabut\t6850\ngpp\t7650\nudah\t8350\nlaptop\t4200\n",
+            Some("selamat\tpagi\t950\nselamat\tmalam\t920\nterima\tkasih\t990\ngue\tlagi\t960\ngue\tmau\t940\nlagi\tgabut\t930\nlagi\tmager\t910\n"),
+            Some("yg\tyang\ntdk\ttidak\n"),
+        );
+        engine
+    }
+
+    fn texts(result: &PredictionResult) -> Vec<String> {
+        result.suggestions.iter().map(|s| s.text.clone()).collect()
+    }
+
+    #[test]
+    fn prefix_completion_orders_by_frequency_and_preserves_case() {
+        let res = engine().suggest("Sel", None, 3, true, true);
+        assert_eq!(res.suggestions.len(), 3);
+        assert_eq!(res.suggestions[0].text, "Selamat");
+        assert_eq!(res.suggestions[1].text, "Selalu");
+        assert_eq!(res.suggestions[2].text, "Selesai");
+        assert_eq!(res.auto_commit_candidate, None);
+    }
+
+    #[test]
+    fn next_word_bigram_predicts_indonesian_follow_up() {
+        let res = engine().suggest("", Some("selamat"), 3, true, true);
+        assert!(!res.suggestions.is_empty());
+        assert_eq!(res.suggestions[0].text, "pagi");
+        assert_eq!(res.suggestions[1].text, "malam");
+    }
+
+    #[test]
+    fn shorthand_expansion_suggests_full_word_and_keeps_verbatim() {
+        let res = engine().suggest("yg", None, 3, true, true);
+        assert_eq!(res.suggestions[0].text, "yang");
+        assert_eq!(res.suggestions[1].text, "yg");
+        assert_eq!(res.auto_commit_candidate.as_deref(), Some("yang"));
+    }
+
+    #[test]
+    fn fuzzy_typo_correction_fixes_adjacent_and_transposed_typos() {
+        let res = engine().suggest("selmat", None, 3, true, true);
+        assert_eq!(res.auto_commit_candidate.as_deref(), Some("selamat"));
+        assert_eq!(res.suggestions[0].text, "selamat");
+    }
+
+    #[test]
+    fn all_caps_input_preserves_upper_case() {
+        let res = engine().suggest("TER", None, 3, true, true);
+        assert_eq!(res.suggestions[0].text, "TERIMA");
+    }
+
+    #[test]
+    fn informal_and_gaul_words_are_not_overwritten_and_predict_next_word() {
+        let e = engine();
+        let gaul_word = e.suggest("gw", None, 3, true, true);
+        assert_eq!(gaul_word.auto_commit_candidate, None);
+        assert_eq!(gaul_word.suggestions[0].text, "gw");
+
+        let gaul_prefix = e.suggest("mag", None, 3, true, true);
+        assert_eq!(gaul_prefix.suggestions[0].text, "mager");
+
+        let gaul_next = e.suggest("", Some("gue"), 3, true, true);
+        assert_eq!(gaul_next.suggestions[0].text, "lagi");
+        assert_eq!(gaul_next.suggestions[1].text, "mau");
+    }
+
+    #[test]
+    fn dynamic_clitic_completion_suggests_nya_and_ku() {
+        let res = engine().suggest("laptopn", None, 3, true, true);
+        assert!(texts(&res).iter().any(|t| t == "laptopnya"));
+    }
+
+    #[test]
+    fn bigram_context_boosts_prefix_completion() {
+        let mut mini = IndonesianPredictionEngine::new();
+        mini.load_from_texts(
+            "kamu\t9000\nkalau\t8000\nkata\t7000\nkasih\t4000\nterima\t9000\n",
+            Some("terima\tkasih\t900\n"),
+            Some(""),
+        );
+        assert_eq!(
+            mini.suggest("ka", None, 3, true, true).suggestions[0].text,
+            "kamu"
+        );
+        let with_context = mini.suggest("ka", Some("terima"), 3, true, true);
+        assert_eq!(with_context.suggestions[0].text, "kasih");
+    }
+
+    #[test]
+    fn next_word_normalizes_shorthand_and_clitic_previous_word() {
+        let mut mini = IndonesianPredictionEngine::new();
+        mini.load_from_texts(
+            "yang\t9000\nsekarang\t8000\nsekali\t7000\nrumah\t8000\nbesar\t9000\nbaru\t8500\n",
+            Some("yang\tsekarang\t900\nyang\tsekali\t800\nrumah\tbesar\t900\nrumah\tbaru\t800\n"),
+            Some("yg\tyang\n"),
+        );
+        let after_shorthand = mini.suggest("", Some("yg"), 3, true, true);
+        assert_eq!(after_shorthand.suggestions[0].text, "sekarang");
+        assert_eq!(after_shorthand.suggestions[1].text, "sekali");
+        let after_clitic = mini.suggest("", Some("rumahnya"), 3, true, true);
+        assert_eq!(after_clitic.suggestions[0].text, "besar");
+    }
+
+    #[test]
+    fn fuzzy_long_word_two_edits_suggests_but_does_not_auto_commit() {
+        let mut mini = IndonesianPredictionEngine::new();
+        mini.load_from_texts(
+            "pembangunan\t9000\nrumah\t8000\nsekali\t7000\n",
+            Some(""),
+            Some(""),
+        );
+        let res = mini.suggest("pembngunn", None, 3, true, true);
+        assert!(texts(&res).iter().any(|t| t == "pembangunan"));
+        assert_eq!(res.auto_commit_candidate, None);
+    }
+
+    #[test]
+    fn unknown_word_verbatim_chip_keeps_typed_text() {
+        let e = engine();
+        let search_res = e.suggest("sneakers", None, 3, true, false);
+        assert_eq!(search_res.auto_commit_candidate, None);
+        assert!(search_res
+            .suggestions
+            .iter()
+            .any(|s| s.text == "sneakers" && s.is_verbatim));
+
+        let gibberish = e.suggest("zxqw", None, 3, true, true);
+        assert_eq!(gibberish.auto_commit_candidate, None);
+        assert!(gibberish
+            .suggestions
+            .iter()
+            .any(|s| s.text == "zxqw" && s.is_verbatim));
+    }
+
+    #[test]
+    fn bundled_full_indonesian_corpus_loads_and_predicts() {
+        let base = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../app/src/main/assets/dict"
+        );
+        let unigrams = std::fs::read_to_string(format!("{base}/id_unigrams.tsv")).unwrap();
+        let bigrams = std::fs::read_to_string(format!("{base}/id_bigrams.tsv")).unwrap();
+        let shorthands = std::fs::read_to_string(format!("{base}/id_shorthands.tsv")).unwrap();
+
+        let mut full = IndonesianPredictionEngine::new();
+        full.load_from_texts(&unigrams, Some(&bigrams), Some(&shorthands));
+        assert!(full.is_loaded());
+
+        assert_eq!(
+            full.suggest("abdika", None, 3, true, true).suggestions[0].text,
+            "abdikasi"
+        );
+        let single_m = texts(&full.suggest("m", None, 3, true, true));
+        assert!(single_m.iter().any(|t| t == "mau" || t == "mereka" || t == "masih"));
+        assert_eq!(
+            full.suggest("santu", None, 3, true, true).suggestions[0].text,
+            "santuy"
+        );
+        assert_eq!(
+            full.suggest("alhmdlh", None, 3, true, true)
+                .auto_commit_candidate
+                .as_deref(),
+            Some("alhamdulillah")
+        );
+        assert_eq!(
+            full.suggest("yg", None, 3, true, true)
+                .auto_commit_candidate
+                .as_deref(),
+            Some("yang")
+        );
+        assert_eq!(
+            full.suggest("gk", None, 3, true, true)
+                .auto_commit_candidate
+                .as_deref(),
+            Some("nggak")
+        );
+        assert_eq!(
+            full.suggest("", Some("sudah"), 3, true, true).suggestions[0].text,
+            "sampai"
+        );
+    }
+}
