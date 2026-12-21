@@ -93,7 +93,7 @@ class SuggestionStripView @JvmOverloads constructor(
     private val tempRect = RectF()
 
     init {
-        isImportantForAccessibility = View.IMPORTANT_YES
+        setImportantForAccessibility(1) // View.IMPORTANT_YES
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -405,6 +405,32 @@ class SuggestionStripView @JvmOverloads constructor(
     override fun getAccessibilityNodeProvider(): AccessibilityNodeProvider {
         return object : AccessibilityNodeProvider() {
             override fun createAccessibilityNodeInfo(virtualViewId: Int): AccessibilityNodeInfo? {
+                if (virtualViewId < 0) {
+                    // Root (host) node: enumerate virtual views as
+                    // children so services can discover them.
+                    val rootInfo = AccessibilityNodeInfo.obtain(this@SuggestionStripView)
+                    if (voiceActive) {
+                        rootInfo.addChild(
+                            this@SuggestionStripView,
+                            SuggestionStripView.ID_VOICE_STOP
+                        )
+                        rootInfo.addChild(
+                            this@SuggestionStripView,
+                            SuggestionStripView.ID_VOICE_CANCEL
+                        )
+                    } else {
+                        for (i in chipRects.indices) {
+                            rootInfo.addChild(this@SuggestionStripView, i)
+                        }
+                        if (nextVisible) {
+                            rootInfo.addChild(
+                                this@SuggestionStripView,
+                                SuggestionStripView.ID_NEXT
+                            )
+                        }
+                    }
+                    return rootInfo
+                }
                 val rect: RectF
                 val label: String
                 when {
@@ -448,11 +474,16 @@ class SuggestionStripView @JvmOverloads constructor(
 
             override fun findAccessibilityNodeInfosByText(
                 text: String?,
-                virtualViewIds: MutableList<AccessibilityNodeInfo>?
-            ): MutableList<AccessibilityNodeInfo> {
+                virtualViewId: Int
+            ): MutableList<AccessibilityNodeInfo>? {
                 val out = ArrayList<AccessibilityNodeInfo>()
                 if (!text.isNullOrEmpty() && !voiceActive) {
-                    for (i in chipRects.indices) {
+                    val candidates: List<Int> = if (virtualViewId < 0) {
+                        chipRects.indices.toList()
+                    } else {
+                        listOf(virtualViewId)
+                    }
+                    for (i in candidates) {
                         val suggestionIndex = visibleIndices.getOrNull(i) ?: continue
                         val suggestionText = suggestions.getOrNull(suggestionIndex)?.text ?: continue
                         if (suggestionText.contains(text, ignoreCase = true)) {
@@ -493,20 +524,6 @@ class SuggestionStripView @JvmOverloads constructor(
                         }
                     }
                     else -> false
-                }
-            }
-
-            override fun getVirtualViewIds(): LongArray {
-                return if (voiceActive) {
-                    longArrayOf(
-                        SuggestionStripView.ID_VOICE_STOP.toLong(),
-                        SuggestionStripView.ID_VOICE_CANCEL.toLong()
-                    )
-                } else {
-                    val ids = ArrayList<Int>()
-                    for (i in chipRects.indices) ids.add(i)
-                    if (nextVisible) ids.add(SuggestionStripView.ID_NEXT)
-                    LongArray(ids.size) { ids[it].toLong() }
                 }
             }
         }

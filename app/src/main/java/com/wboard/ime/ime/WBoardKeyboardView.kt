@@ -117,7 +117,7 @@ class WBoardKeyboardView @JvmOverloads constructor(
     }
 
     init {
-        isImportantForAccessibility = View.IMPORTANT_YES
+        setImportantForAccessibility(1) // View.IMPORTANT_YES
         refreshDensityPaints()
     }
 
@@ -728,6 +728,15 @@ class WBoardKeyboardView @JvmOverloads constructor(
     override fun getAccessibilityNodeProvider(): AccessibilityNodeProvider {
         return object : AccessibilityNodeProvider() {
             override fun createAccessibilityNodeInfo(virtualViewId: Int): AccessibilityNodeInfo? {
+                if (virtualViewId < 0) {
+                    // Root (host) node: enumerate the key virtual views
+                    // as children so services can discover them.
+                    val rootInfo = AccessibilityNodeInfo.obtain(this@WBoardKeyboardView)
+                    for (i in keyBoxes.indices) {
+                        rootInfo.addChild(this@WBoardKeyboardView, i)
+                    }
+                    return rootInfo
+                }
                 val box = keyBoxes.getOrNull(virtualViewId) ?: return null
                 val info = AccessibilityNodeInfo.obtain(
                     this@WBoardKeyboardView, virtualViewId
@@ -751,12 +760,18 @@ class WBoardKeyboardView @JvmOverloads constructor(
 
             override fun findAccessibilityNodeInfosByText(
                 text: String?,
-                virtualViewIds: MutableList<AccessibilityNodeInfo>?
-            ): MutableList<AccessibilityNodeInfo> {
+                virtualViewId: Int
+            ): MutableList<AccessibilityNodeInfo>? {
                 val out = ArrayList<AccessibilityNodeInfo>()
                 if (!text.isNullOrEmpty()) {
-                    for (i in keyBoxes.indices) {
-                        val label = accessibilityLabelFor(keyBoxes[i].spec)
+                    val candidates: List<Int> = if (virtualViewId < 0) {
+                        keyBoxes.indices.toList()
+                    } else {
+                        listOf(virtualViewId)
+                    }
+                    for (i in candidates) {
+                        val box = keyBoxes.getOrNull(i) ?: continue
+                        val label = accessibilityLabelFor(box.spec)
                         if (label.contains(text, ignoreCase = true)) {
                             createAccessibilityNodeInfo(i)?.let { out.add(it) }
                         }
@@ -779,9 +794,6 @@ class WBoardKeyboardView @JvmOverloads constructor(
                 }
                 return true
             }
-
-            override fun getVirtualViewIds(): LongArray =
-                LongArray(keyBoxes.size) { it.toLong() }
         }
     }
 

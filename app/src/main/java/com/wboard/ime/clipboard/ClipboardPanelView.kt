@@ -178,7 +178,7 @@ class ClipboardPanelView @JvmOverloads constructor(
                 layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
                     bottomMargin = gap
                 }
-                isImportantForAccessibility = android.view.View.IMPORTANT_YES
+                setImportantForAccessibility(1) // View.IMPORTANT_YES
             }
 
             val text = TextView(context).apply {
