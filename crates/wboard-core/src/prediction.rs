@@ -566,8 +566,7 @@ impl IndonesianPredictionEngine {
             })
             .collect();
         decorated.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
-        let prefix_candidates: Vec<WordEntry> =
-            decorated.into_iter().map(|(_, _, e)| e).collect();
+        let prefix_candidates: Vec<WordEntry> = decorated.into_iter().map(|(_, _, e)| e).collect();
 
         for entry in &prefix_candidates {
             if suggestions.len() >= max_results {
@@ -1114,8 +1113,7 @@ impl IndonesianPredictionEngine {
                 {
                     continue;
                 }
-                let dist =
-                    weighted_damerau_levenshtein(&query_chars, &word_buf, max_weighted_dist);
+                let dist = weighted_damerau_levenshtein(&query_chars, &word_buf, max_weighted_dist);
                 if dist <= max_weighted_dist {
                     let boosted_freq = self.effective_freq(&entry.word, entry.freq).saturating_add(
                         follower_freq
