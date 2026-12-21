@@ -6,6 +6,7 @@
 //! The sentences in `eval_sentences.txt` are frozen and must never be
 //! used as dictionary-generation sources.
 
+use std::time::{Duration, Instant};
 use wboard_core::prediction::IndonesianPredictionEngine;
 
 // Ratchet thresholds, measured on the frozen eval set (see git history
@@ -20,7 +21,7 @@ const NEXTWORD2_TOP1_MIN: f64 = 0.033;
 const NEXTWORD2_TOP3_MIN: f64 = 0.084;
 const COMPLETION_TOP3_MIN: f64 = 0.465;
 
-fn bundled_engine() -> IndonesianPredictionEngine {
+fn bundled_engine() -> (IndonesianPredictionEngine, Duration) {
     let base = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../app/src/main/assets/dict"
@@ -30,13 +31,26 @@ fn bundled_engine() -> IndonesianPredictionEngine {
     let shorthands = std::fs::read_to_string(format!("{base}/id_shorthands.tsv")).unwrap();
     let trigrams = std::fs::read_to_string(format!("{base}/id_trigrams.tsv")).unwrap();
     let mut engine = IndonesianPredictionEngine::new();
+    let started = Instant::now();
     engine.load_from_texts_with_trigrams(
         &unigrams,
         Some(&bigrams),
         Some(&shorthands),
         Some(&trigrams),
     );
-    engine
+    (engine, started.elapsed())
+}
+
+fn latency_stats(times: &mut [Duration]) -> (f64, f64, f64) {
+    if times.is_empty() {
+        return (0.0, 0.0, 0.0);
+    }
+    times.sort();
+    let total_us: f64 = times.iter().map(|d| d.as_micros() as f64).sum();
+    let mean = total_us / times.len() as f64;
+    let p95 = times[(times.len() as f64 * 0.95) as usize].as_micros() as f64;
+    let max = times[times.len() - 1].as_micros() as f64;
+    (mean, p95, max)
 }
 
 fn normalize(token: &str) -> Option<String> {
@@ -60,8 +74,9 @@ fn hits(suggestions_top: &[String], target: &str) -> bool {
 
 #[test]
 fn prediction_accuracy_and_coverage_on_held_out_set() {
-    let engine = bundled_engine();
+    let (engine, load_time) = bundled_engine();
     assert!(engine.is_loaded());
+    let mut suggest_times: Vec<Duration> = Vec::new();
 
     let eval_text = include_str!("eval_sentences.txt");
     let sentences: Vec<&str> = eval_text
@@ -88,7 +103,9 @@ fn prediction_accuracy_and_coverage_on_held_out_set() {
         for (i, token) in tokens.iter().enumerate() {
             if i >= 1 {
                 let prev = &tokens[i - 1];
+                let started = Instant::now();
                 let res = engine.suggest("", Some(prev), 3, true, true);
+                suggest_times.push(started.elapsed());
                 let texts: Vec<String> = res
                     .suggestions
                     .iter()
@@ -108,7 +125,9 @@ fn prediction_accuracy_and_coverage_on_held_out_set() {
             if i >= 2 {
                 let prev2 = &tokens[i - 2];
                 let prev = &tokens[i - 1];
+                let started = Instant::now();
                 let res = engine.suggest_with_context("", Some(prev), Some(prev2), 3, true, true);
+                suggest_times.push(started.elapsed());
                 let texts: Vec<String> = res
                     .suggestions
                     .iter()
@@ -130,7 +149,9 @@ fn prediction_accuracy_and_coverage_on_held_out_set() {
                 } else {
                     None
                 };
+                let started = Instant::now();
                 let res = engine.suggest(&prefix, prev, 3, true, true);
+                suggest_times.push(started.elapsed());
                 let texts: Vec<String> = res
                     .suggestions
                     .iter()
@@ -177,6 +198,26 @@ fn prediction_accuracy_and_coverage_on_held_out_set() {
             }
         }
     }
+    // --- Typo-heavy latency: adjacent-swap typos of long words drive
+    // the fuzzy path (full bucket scans) the hardest. ---
+    let long_words: Vec<&String> = words
+        .iter()
+        .filter(|w| w.chars().count() >= 7)
+        .collect();
+    let stride = (long_words.len() / 300).max(1);
+    let mut fuzzy_times: Vec<Duration> = Vec::new();
+    for (idx, word) in long_words.iter().enumerate() {
+        if idx % stride != 0 {
+            continue;
+        }
+        let mut chars: Vec<char> = word.chars().collect();
+        chars.swap(2, 3);
+        let typo: String = chars.into_iter().collect();
+        let started = Instant::now();
+        let _ = engine.suggest(&typo, None, 3, true, true);
+        fuzzy_times.push(started.elapsed());
+    }
+
     let sweep_next_total = words.len().div_ceil(7);
     let sweep_prefix_total = words
         .iter()
@@ -218,6 +259,19 @@ fn prediction_accuracy_and_coverage_on_held_out_set() {
         sweep_empty_prefix,
         sweep_prefix_total,
         words.len()
+    );
+    let (s_mean, s_p95, s_max) = latency_stats(&mut suggest_times);
+    let (f_mean, f_p95, f_max) = latency_stats(&mut fuzzy_times);
+    eprintln!(
+        "EVAL_METRIC load_ms={} suggest_mean_us={:.1} suggest_p95_us={:.1} suggest_max_us={:.1} fuzzy_mean_us={:.1} fuzzy_p95_us={:.1} fuzzy_max_us={:.1} fuzzy_n={}",
+        load_time.as_millis(),
+        s_mean,
+        s_p95,
+        s_max,
+        f_mean,
+        f_p95,
+        f_max,
+        fuzzy_times.len()
     );
 
     // Coverage invariant: the strip must never be empty in these paths.
