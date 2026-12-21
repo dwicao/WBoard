@@ -78,6 +78,10 @@ class WBoardKeyboardView @JvmOverloads constructor(
 
     private var activePointerId: Int = MotionEvent.INVALID_POINTER_ID
     private var pressedKey: KeyBox? = null
+    // Touch-down point in view coordinates. Both popups (key preview
+    // and long-press strip) anchor absolutely above this point.
+    private var downX: Float = 0f
+    private var downY: Float = 0f
     private var spaceSwipeActive: Boolean = false
     private var spaceSwipeAnchorX: Float = 0f
     private var spaceStepPx = 14f * density
@@ -87,6 +91,11 @@ class WBoardKeyboardView @JvmOverloads constructor(
     private var longPressKey: KeyBox? = null
     private var longPressOptionRects: List<RectF> = emptyList()
     private var selectedLongPressIndex: Int = 0
+    private var longPressPad: Float = 0f
+    private var longPressWindowX: Float = 0f
+    private var longPressWindowY: Float = 0f
+    private var longPressWindowW: Int = 0
+    private var longPressWindowH: Int = 0
 
     // Backspace repeat state
     private var backspaceHeldMillis: Long = 0L
@@ -112,12 +121,6 @@ class WBoardKeyboardView @JvmOverloads constructor(
     private val microFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
     }
-    private val popupPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val popupBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = 1.1f * density
-    }
-
     // Key-press preview balloon lives in its own PopupWindow so it can
     // be placed absolutely above the key on screen — including the top
     // row (qwertyuiop / number row), where an in-view canvas drawing
@@ -126,6 +129,23 @@ class WBoardKeyboardView @JvmOverloads constructor(
     private val previewPopupView = KeyPreviewPopupView(context)
     private val previewWindow = PopupWindow(
         previewPopupView,
+        android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+        android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+        false
+    ).apply {
+        isTouchable = false
+        isFocusable = false
+        isOutsideTouchable = false
+        setBackgroundDrawable(null)
+    }
+
+    // Long-press option strip: same rationale as the preview — its own
+    // non-touchable PopupWindow so it can sit absolutely above the
+    // touch-down point even on the top row. Selection still tracks the
+    // finger on this view (MOVE events are not stolen by the window).
+    private val longPressPopupView = LongPressPopupView(context)
+    private val longPressWindow = PopupWindow(
+        longPressPopupView,
         android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
         android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
         false
@@ -145,12 +165,12 @@ class WBoardKeyboardView @JvmOverloads constructor(
         spaceStepPx = 14f * density
         hintPaint.textSize = 9.5f * density
         microIconPaint.strokeWidth = 1.25f * density
-        popupBorderPaint.strokeWidth = 1.1f * density
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         dismissPreviewPopup()
+        clearLongPressPopup()
         refreshDensityPaints()
         requestLayout()
         if (width > 0 && height > 0) {
@@ -160,7 +180,6 @@ class WBoardKeyboardView @JvmOverloads constructor(
     }
 
     private val tempRect = RectF()
-    private val popupContainerRect = RectF()
 
     private val longPressRunnable = Runnable {
         val key = pressedKey ?: return@Runnable
@@ -182,6 +201,7 @@ class WBoardKeyboardView @JvmOverloads constructor(
             selectedLongPressIndex = 0
             buildLongPressPopupRects(key)
             dismissPreviewPopup()
+            showLongPressPopup()
             performHapticIfEnabled()
             invalidate()
         }
@@ -381,12 +401,9 @@ class WBoardKeyboardView @JvmOverloads constructor(
             }
         }
 
-        val lpKey = longPressKey
-        if (lpKey != null && longPressOptionRects.isNotEmpty()) {
-            drawLongPressPopup(canvas, lpKey)
-        }
-        // Key-press preview is drawn by the PopupWindow (showPreviewPopup),
-        // not here, so it can float absolutely above the top row.
+        // Both popups (key preview and long-press strip) are drawn by
+        // their own PopupWindows, anchored above the touch-down point,
+        // so neither is clipped to this view's bounds on the top row.
     }
 
     private fun drawHoldActionMicroHint(canvas: Canvas, box: KeyBox, action: HoldAction) {
@@ -422,25 +439,20 @@ class WBoardKeyboardView @JvmOverloads constructor(
         }
     }
 
-    /**
-     * Vertical placement for the in-view long-press strip: always above
-     * the key with a generous gap. The pressing fingertip ends at the
-     * contact point and the finger extends downward from there, so
-     * below the key is exactly where the finger body hides content;
-     * above the key stays visible. On the top row the strip clamps to
-     * the view top (its glyphs still sit above the contact point).
-     */
-    private fun popupTopFor(box: KeyBox, popupHeight: Float): Float {
-        val gapAbove = 10f * density + box.rect.height() * 0.35f
-        return (box.rect.top - gapAbove - popupHeight).coerceAtLeast(2f * density)
-    }
+    // Both popups anchor above the touch point (downX/downY): the
+    // fingertip ends AT the contact point and the finger extends
+    // downward from there, so content below the point is hidden by
+    // the finger body while content above it stays visible.
 
     /**
-     * Key-press preview balloon, shown in a PopupWindow at an absolute
-     * screen position above the pressed key. Using a window (instead
-     * of drawing on this view's canvas) means the top row's balloon is
-     * not clipped to the view's top edge: it floats fully above the
-     * qwertyuiop / number-row keys, clear of the fingertip.
+     * Key-press preview balloon, shown in a PopupWindow floating
+     * absolutely above the touch-down point. Positioning goes through
+     * showAsDropDown with anchor-relative offsets (negative y = above
+     * this view): coordinates are measured from the anchor's actual
+     * on-screen rect, so there is no mismatch with the IME window's
+     * coordinate space (the absolute showAtLocation path placed the
+     * balloon below the tap point on device) and no clipping to the
+     * view's top edge on the qwertyuiop / number row.
      */
     private fun refreshPreviewPopup() {
         val pk = pressedKey
@@ -458,19 +470,16 @@ class WBoardKeyboardView @JvmOverloads constructor(
         val popupW = (box.rect.width() * 1.28f).coerceAtLeast(38f * density)
         previewPopupView.setContent(resolveLabel(box.spec))
 
-        val loc = IntArray(2)
-        getLocationOnScreen(loc)
-        val gap = 10f * density + box.rect.height() * 0.35f
-        val screenW = resources.displayMetrics.widthPixels.toFloat()
-        val x = (loc[0] + box.rect.centerX() - popupW / 2f)
-            .coerceIn(4f * density, (screenW - popupW - 4f * density).coerceAtLeast(4f * density))
-        val y = (loc[1] + box.rect.top - gap - popupH).coerceAtLeast(0f)
+        val gap = 14f * density + box.rect.height() * 0.25f
+        val x = (downX - popupW / 2f)
+            .coerceIn(4f * density, (width - popupW - 4f * density).coerceAtLeast(4f * density))
+        val y = downY - gap - popupH
 
         if (previewWindow.isShowing) previewWindow.dismiss()
         previewWindow.width = popupW.toInt()
         previewWindow.height = popupH.toInt()
         runCatching {
-            previewWindow.showAtLocation(this, Gravity.NO_GRAVITY, x.toInt(), y.toInt())
+            previewWindow.showAsDropDown(this, x.toInt(), y.toInt(), Gravity.TOP or Gravity.START)
         }
     }
 
@@ -515,53 +524,123 @@ class WBoardKeyboardView @JvmOverloads constructor(
         }
     }
 
+    /**
+     * Computes the long-press strip in this view's coordinates, anchored
+     * absolutely above the touch-down point: centered on downX (clamped
+     * to the view width), bottom edge gapAbove above downY. On the top
+     * row the strip extends past the view's top edge — fine, because it
+     * is shown in a PopupWindow (showLongPressPopup), not clipped to
+     * this view. Selection math keeps using these view-space rects.
+     */
     private fun buildLongPressPopupRects(box: KeyBox) {
         val options = box.spec.longPressOptions
         if (options.isEmpty()) {
-            longPressOptionRects = emptyList()
+            clearLongPressPopup()
             return
         }
         val optW = 36f * density
         val optH = 42f * density
         val totalW = optW * options.size
-        val startX = (box.rect.centerX() - totalW / 2f)
+        val gapAbove = 14f * density + box.rect.height() * 0.25f
+        val stripLeft = (downX - totalW / 2f)
             .coerceIn(6f * density, (width - totalW - 6f * density).coerceAtLeast(6f * density))
-        val top = popupTopFor(box, optH)
+        val stripTop = downY - gapAbove - optH
 
         val rects = ArrayList<RectF>(options.size)
         for (i in options.indices) {
-            rects.add(RectF(startX + i * optW, top, startX + (i + 1) * optW, top + optH))
+            rects.add(RectF(stripLeft + i * optW, stripTop, stripLeft + (i + 1) * optW, stripTop + optH))
         }
         longPressOptionRects = rects
+        longPressPad = 3f * density
+        longPressWindowX = stripLeft - longPressPad
+        longPressWindowY = stripTop - longPressPad
+        longPressWindowW = (totalW + 2f * longPressPad).toInt()
+        longPressWindowH = (optH + 2f * longPressPad).toInt()
     }
 
-    private fun drawLongPressPopup(canvas: Canvas, box: KeyBox) {
-        val options = box.spec.longPressOptions
-        if (longPressOptionRects.isEmpty() || options.isEmpty()) return
-        popupContainerRect.set(
-            longPressOptionRects.first().left - 3f * density,
-            longPressOptionRects.first().top - 3f * density,
-            longPressOptionRects.last().right + 3f * density,
-            longPressOptionRects.last().bottom + 3f * density
-        )
-        popupPaint.color = theme.popupBg
-        popupBorderPaint.color = theme.divider
-        canvas.drawRoundRect(popupContainerRect, 10f * density, 10f * density, popupPaint)
-        canvas.drawRoundRect(popupContainerRect, 10f * density, 10f * density, popupBorderPaint)
+    private fun showLongPressPopup() {
+        val key = longPressKey ?: return
+        val options = key.spec.longPressOptions
+        if (options.isEmpty() || longPressOptionRects.isEmpty()) return
+        val localRects = longPressOptionRects.map { r ->
+            RectF(
+                r.left - longPressWindowX, r.top - longPressWindowY,
+                r.right - longPressWindowX, r.bottom - longPressWindowY
+            )
+        }
+        longPressPopupView.bind(options, localRects, selectedLongPressIndex)
+        if (longPressWindow.isShowing) longPressWindow.dismiss()
+        longPressWindow.width = longPressWindowW
+        longPressWindow.height = longPressWindowH
+        runCatching {
+            longPressWindow.showAsDropDown(
+                this, longPressWindowX.toInt(), longPressWindowY.toInt(),
+                Gravity.TOP or Gravity.START
+            )
+        }
+    }
 
-        for (i in options.indices) {
-            val r = longPressOptionRects[i]
-            if (i == selectedLongPressIndex) {
-                keyPaint.color = theme.accentBg
-                canvas.drawRoundRect(r, 7f * density, 7f * density, keyPaint)
-                labelPaint.color = theme.accentText
-            } else {
-                labelPaint.color = theme.textPrimary
+    private fun clearLongPressPopup() {
+        longPressOptionRects = emptyList()
+        if (longPressWindow.isShowing) longPressWindow.dismiss()
+    }
+
+    /** Long-press option strip content for [longPressWindow]. */
+    private inner class LongPressPopupView(context: Context) : View(context) {
+        private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 1.1f * density
+        }
+        private val highlightPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        private val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textAlign = Paint.Align.CENTER
+        }
+        private val containerRect = RectF()
+        private var options: List<String> = emptyList()
+        private var localRects: List<RectF> = emptyList()
+        private var selectedIndex: Int = 0
+
+        fun bind(opts: List<String>, rects: List<RectF>, selected: Int) {
+            options = opts
+            localRects = rects
+            selectedIndex = selected
+            bgPaint.color = theme.popupBg
+            borderPaint.color = theme.divider
+            highlightPaint.color = theme.accentBg
+            textPaint.textSize = 18f * density
+            textPaint.typeface = normalTypeface
+            if (rects.isNotEmpty()) {
+                containerRect.set(
+                    rects.first().left - 3f * density,
+                    rects.first().top - 3f * density,
+                    rects.last().right + 3f * density,
+                    rects.last().bottom + 3f * density
+                )
             }
-            labelPaint.textSize = 18f * density
-            labelPaint.typeface = normalTypeface
-            val ty = r.centerY() - (labelPaint.descent() + labelPaint.ascent()) / 2f
-            canvas.drawText(options[i], r.centerX(), ty, labelPaint)
+            invalidate()
+        }
+
+        fun setSelected(index: Int) {
+            selectedIndex = index
+            invalidate()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            if (options.isEmpty() || localRects.isEmpty()) return
+            canvas.drawRoundRect(containerRect, 10f * density, 10f * density, bgPaint)
+            canvas.drawRoundRect(containerRect, 10f * density, 10f * density, borderPaint)
+            for (i in options.indices) {
+                val r = localRects[i]
+                if (i == selectedIndex) {
+                    canvas.drawRoundRect(r, 7f * density, 7f * density, highlightPaint)
+                    textPaint.color = theme.accentText
+                } else {
+                    textPaint.color = theme.textPrimary
+                }
+                val ty = r.centerY() - (textPaint.descent() + textPaint.ascent()) / 2f
+                canvas.drawText(options[i], r.centerX(), ty, textPaint)
+            }
         }
     }
 
@@ -623,7 +702,7 @@ class WBoardKeyboardView @JvmOverloads constructor(
                     }
                     if (bestIdx != selectedLongPressIndex) {
                         selectedLongPressIndex = bestIdx
-                        invalidate()
+                        longPressPopupView.setSelected(bestIdx)
                     }
                     return true
                 }
@@ -651,6 +730,8 @@ class WBoardKeyboardView @JvmOverloads constructor(
                 if (underFinger != pressedKey && pressedKey?.spec?.code != KeyCode.BACKSPACE) {
                     cancelPendingTimers()
                     pressedKey = underFinger
+                    downX = x
+                    downY = y
                     if (underFinger != null &&
                         (underFinger.spec.holdAction != HoldAction.NONE || underFinger.spec.longPressOptions.isNotEmpty())
                     ) {
@@ -672,7 +753,7 @@ class WBoardKeyboardView @JvmOverloads constructor(
                 dismissPreviewPopup()
                 pressedKey = null
                 longPressKey = null
-                longPressOptionRects = emptyList()
+                clearLongPressPopup()
                 spaceSwipeActive = false
                 activePointerId = MotionEvent.INVALID_POINTER_ID
                 invalidate()
@@ -683,8 +764,10 @@ class WBoardKeyboardView @JvmOverloads constructor(
 
     private fun handlePressDown(x: Float, y: Float) {
         cancelPendingTimers()
+        downX = x
+        downY = y
         longPressKey = null
-        longPressOptionRects = emptyList()
+        clearLongPressPopup()
         spaceSwipeActive = false
         backspaceHeldMillis = 0L
 
@@ -736,7 +819,7 @@ class WBoardKeyboardView @JvmOverloads constructor(
         }
         pressedKey = null
         longPressKey = null
-        longPressOptionRects = emptyList()
+        clearLongPressPopup()
         spaceSwipeActive = false
         activePointerId = MotionEvent.INVALID_POINTER_ID
         invalidate()
@@ -897,6 +980,7 @@ class WBoardKeyboardView @JvmOverloads constructor(
         super.onDetachedFromWindow()
         cancelPendingTimers()
         dismissPreviewPopup()
+        clearLongPressPopup()
     }
 
     companion object {
