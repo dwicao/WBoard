@@ -848,7 +848,8 @@ class WBoardImeService : InputMethodService(),
      */
     private fun applyThemeToWindow(theme: KeyboardTheme) {
         runCatching {
-            val win = dialog?.window ?: return
+            val dlg: android.app.Dialog = window ?: return
+            val win = dlg.window ?: return
             win.setBackgroundDrawable(ColorDrawable(theme.background))
             win.decorView.setBackgroundColor(theme.background)
             win.navigationBarColor = theme.background
