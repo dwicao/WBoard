@@ -698,7 +698,16 @@ impl IndonesianPredictionEngine {
             .follower_freq_for(previous_word, previous_previous_word)
             .into_iter()
             .collect();
-        followers.sort_by(|a, b| b.1.cmp(&a.1));
+        // Rank by follower evidence interpolated with the word's unigram
+        // prior (scaled down): among equally-supported followers, the
+        // globally common word wins the tie.
+        followers.sort_by(|a, b| {
+            let score = |w: &String, f: i32| {
+                let base = self.lexicon.get(w).copied().unwrap_or(0);
+                f.saturating_add(self.effective_freq(w, base) / 25)
+            };
+            score(&b.0, b.1).cmp(&score(&a.0, a.1))
+        });
         for (word, _) in followers {
             if result.len() >= max_results {
                 break;

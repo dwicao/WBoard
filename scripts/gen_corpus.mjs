@@ -265,9 +265,12 @@ function parseTsv(path, cols) {
   }
   return rows;
 }
-function generatedScores(counts, cols) {
-  // Group by context; scale counts per-context into 150..800 so generated
-  // rows sit below hand rows (800..970) for the same context.
+function generatedScores(counts, cols, lo, hi) {
+  // Group by context; scale counts per-context into lo..hi. Bigrams use
+  // 150..800 (below hand rows 800..970). Trigrams use 150..300: the
+  // engine multiplies trigram scores by TRIGRAM_BOOST (3), so generated
+  // trigrams top out at 900 — below hand bigrams — and cannot displace
+  // hand-authored followers in the top-3 (measured regression v1).
   const byCtx = new Map();
   for (const [key, n] of counts) {
     const p = key.split('\t');
@@ -281,7 +284,7 @@ function generatedScores(counts, cols) {
     const max = Math.max(...list.map(([, n]) => n));
     if (!out.has(ctx)) out.set(ctx, new Map());
     for (const [fol, n] of list) {
-      const score = 150 + Math.round(650 * (n / max));
+      const score = lo + Math.round((hi - lo) * (n / max));
       out.get(ctx).set(fol, Math.max(out.get(ctx).get(fol) ?? 0, score));
     }
   }
@@ -317,14 +320,14 @@ const bigramCtx = mergeWrite(
     '# engine memotong daftar pengikut menjadi 10 saat load. Baris lama (skor 800-970, kurasi tangan)\n' +
     '# dipertahankan; baris hasil generator scripts/gen_corpus.mjs (skor 150-800) mengisi konteks baru.',
   1,
-  generatedScores(bigramCounts, 1)
+  generatedScores(bigramCounts, 1, 150, 800)
 );
 const trigramCtx = mergeWrite(
   'id_trigrams.tsv',
   '# Trigram (dua kata konteks -> kata berikutnya). Hanya 10 teratas per konteks disimpan.\n' +
     '# Baris kurasi tangan dipertahankan sesuai skornya; sisanya hasil scripts/gen_corpus.mjs.',
   2,
-  generatedScores(trigramCounts, 2)
+  generatedScores(trigramCounts, 2, 150, 300)
 );
 console.log(`bigrams: ${bigramCounts.size} generated pairs -> ${bigramCtx} contexts`);
 console.log(`trigrams: ${trigramCounts.size} generated triples -> ${trigramCtx} contexts`);
