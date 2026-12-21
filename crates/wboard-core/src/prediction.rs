@@ -16,6 +16,14 @@ const AUTO_COMMIT_MAX_DIST: f64 = 1.15;
 const MAX_BEST_FIRST_VISITS: usize = 3000;
 const BIGRAM_BOOST_MULTIPLIER: i32 = 6;
 const TRIGRAM_BOOST: i32 = 3;
+/// Personal (user-taught) bigram followers: each observed use scores
+/// this much, so one use ranks below strong base bigrams (~900) while
+/// a phrase the user repeats a few times rises above them — but stays
+/// below boosted trigram evidence (950 * TRIGRAM_BOOST).
+const PERSONAL_BIGRAM_BOOST: i32 = 600;
+const MAX_USER_BIGRAM_CONTEXTS: usize = 1024;
+const MAX_USER_BIGRAM_FOLLOWERS: usize = 16;
+const TOP_WORDS_LIMIT: usize = 300;
 
 const INDONESIAN_CLITICS: [&str; 7] = ["nya", "ku", "mu", "lah", "kah", "pun", "kan"];
 const DEFAULT_STARTERS: [&str; 15] = [
@@ -123,6 +131,11 @@ pub struct IndonesianPredictionEngine {
     trigrams: HashMap<(String, String), Vec<WordEntry>>,
     shorthands: HashMap<String, String>,
     user_words: HashMap<String, i32>,
+    /// User-taught (previous -> follower) pairs with use counts.
+    user_bigrams: HashMap<String, Vec<WordEntry>>,
+    /// Most frequent lexicon words, ranked at load; backs next-word
+    /// suggestions for contexts that have no bigram followers at all.
+    top_words: Vec<String>,
     is_loaded: bool,
 }
 
@@ -132,6 +145,10 @@ fn char_len(s: &str) -> usize {
 
 fn harden_word(raw: &str) -> String {
     raw.trim().to_lowercase()
+}
+
+fn valid_learn_word(clean: &str) -> bool {
+    char_len(clean) >= 2 && clean.chars().all(|c| c.is_alphabetic() || c == '-')
 }
 
 impl IndonesianPredictionEngine {
@@ -269,6 +286,14 @@ impl IndonesianPredictionEngine {
             }
         }
 
+        let mut ranked: Vec<(&String, &i32)> = self.base_lexicon.iter().collect();
+        ranked.sort_by(|a, b| b.1.cmp(a.1).then_with(|| a.0.cmp(b.0)));
+        self.top_words = ranked
+            .iter()
+            .take(TOP_WORDS_LIMIT)
+            .map(|(w, _)| (*w).clone())
+            .collect();
+
         self.is_loaded = true;
     }
 
@@ -302,6 +327,65 @@ impl IndonesianPredictionEngine {
         self.insert_word(&clean, boosted, true);
     }
 
+    /// Learns a user-specific (previous -> word) pair: the word is also
+    /// recorded as a learned unigram, and the pair joins the follower
+    /// scores so the user's own phrasing gets predicted next time.
+    pub fn record_user_word_pair(&mut self, previous: &str, word: &str) {
+        let prev_clean = previous.trim().to_lowercase();
+        let clean = word.trim().to_lowercase();
+        if !valid_learn_word(&prev_clean) || !valid_learn_word(&clean) {
+            return;
+        }
+        self.record_user_word(&clean);
+        let followers = self.user_bigrams.entry(prev_clean).or_default();
+        if let Some(entry) = followers.iter_mut().find(|e| e.word == clean) {
+            entry.freq = entry.freq.saturating_add(1);
+        } else {
+            followers.push(WordEntry {
+                word: clean,
+                freq: 1,
+            });
+        }
+        followers.sort_by(|a, b| b.freq.cmp(&a.freq));
+        followers.truncate(MAX_USER_BIGRAM_FOLLOWERS);
+        if self.user_bigrams.len() > MAX_USER_BIGRAM_CONTEXTS {
+            let mut contexts: Vec<(String, i32)> = self
+                .user_bigrams
+                .iter()
+                .map(|(k, v)| (k.clone(), v.first().map(|e| e.freq).unwrap_or(0)))
+                .collect();
+            contexts.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+            let keep: HashSet<String> = contexts
+                .iter()
+                .take(MAX_USER_BIGRAM_CONTEXTS)
+                .map(|(k, _)| k.clone())
+                .collect();
+            self.user_bigrams.retain(|k, _| keep.contains(k));
+        }
+    }
+
+    /// Replaces all personal pairs (e.g. loaded from the on-device store).
+    pub fn set_user_word_pairs(&mut self, pairs: &[(String, String, i32)]) {
+        self.user_bigrams.clear();
+        for (raw_prev, raw_word, count) in pairs {
+            let prev = raw_prev.trim().to_lowercase();
+            let word = raw_word.trim().to_lowercase();
+            if valid_learn_word(&prev) && valid_learn_word(&word) && *count > 0 {
+                self.user_bigrams
+                    .entry(prev)
+                    .or_default()
+                    .push(WordEntry {
+                        word,
+                        freq: *count,
+                    });
+            }
+        }
+        for followers in self.user_bigrams.values_mut() {
+            followers.sort_by(|a, b| b.freq.cmp(&a.freq));
+            followers.truncate(MAX_USER_BIGRAM_FOLLOWERS);
+        }
+    }
+
     /// Drops every learned word AND undoes its effect on the trie:
     /// words that exist in the base dictionary return to their loaded
     /// frequency, learned-only words are removed entirely. (The old
@@ -310,6 +394,7 @@ impl IndonesianPredictionEngine {
     pub fn clear_user_words(&mut self) {
         let learned: Vec<String> = self.user_words.keys().cloned().collect();
         self.user_words.clear();
+        self.user_bigrams.clear();
         for word in &learned {
             self.restore_base_freq(word);
         }
@@ -630,6 +715,31 @@ impl IndonesianPredictionEngine {
             }
         }
 
+        // Unigram-prior backoff tier: a context with no bigram, trigram,
+        // or personal followers still gets frequency-ranked candidates
+        // (every lexicon word is a usable context) instead of dropping
+        // straight to the generic connector list.
+        if has_prev {
+            let prev_lower = previous_word
+                .map(|w| w.trim().to_lowercase())
+                .unwrap_or_default();
+            for word in &self.top_words {
+                if result.len() >= max_results {
+                    break;
+                }
+                if *word == prev_lower {
+                    continue;
+                }
+                if seen.insert(word.clone()) {
+                    result.push(Suggestion {
+                        text: word.clone(),
+                        is_correction: false,
+                        is_verbatim: false,
+                    });
+                }
+            }
+        }
+
         let fallbacks: &[&str] = if has_prev {
             &DEFAULT_CONNECTORS
         } else {
@@ -700,6 +810,20 @@ impl IndonesianPredictionEngine {
             }
         }
 
+        // Personal pairs: phrasing the user actually types outranks base
+        // bigrams after a few uses, below trigram evidence.
+        for form in &forms {
+            if let Some(entries) = self.user_bigrams.get(form) {
+                for entry in entries {
+                    let boosted = entry.freq.saturating_mul(PERSONAL_BIGRAM_BOOST);
+                    let existing = out.get(&entry.word).copied();
+                    if existing.is_none() || boosted > existing.unwrap() {
+                        out.insert(entry.word.clone(), boosted);
+                    }
+                }
+            }
+        }
+
         // Trigram context: followers of (previous_previous, previous) pairs
         // across every normalized form combination, boosted so an exact
         // two-word context outranks single-word bigram followers.
@@ -740,6 +864,8 @@ impl IndonesianPredictionEngine {
         self.bigrams.clear();
         self.trigrams.clear();
         self.shorthands.clear();
+        self.user_bigrams.clear();
+        self.top_words.clear();
     }
 
     fn insert_word(&mut self, word: &str, freq: i32, index_for_fuzzy: bool) {
@@ -1363,5 +1489,67 @@ mod tests {
         mini.clear_user_words();
         let after = mini.suggest("ap", None, 3, true, true);
         assert_eq!(after.suggestions[0].text, "apel");
+    }
+
+    #[test]
+    fn personal_pair_learning_predicts_user_phrasing_and_wipe_removes_it() {
+        let mut mini = IndonesianPredictionEngine::new();
+        mini.load_from_texts(
+            "saya\\t9000\\nmau\\t9000\\ndatang\\t9500\\npergi\\t8000\\npesta\\t9500\\n",
+            Some("mau\\tdatang\\t950\\n"),
+            Some(""),
+        );
+        // Base bigram wins before any personal learning.
+        assert_eq!(
+            mini.suggest("", Some("mau"), 3, true, true).suggestions[0].text,
+            "datang"
+        );
+        // Without personal evidence the higher-frequency "pesta" wins
+        // the "pe" completion in this context.
+        assert_eq!(
+            mini.suggest("pe", Some("mau"), 3, true, true).suggestions[0].text,
+            "pesta"
+        );
+        // Two personal uses (2 * 600 = 1200 > 950) flip the top-1.
+        mini.record_user_word_pair("mau", "pergi");
+        mini.record_user_word_pair("mau", "pergi");
+        assert_eq!(
+            mini.suggest("", Some("mau"), 3, true, true).suggestions[0].text,
+            "pergi"
+        );
+        // Personal pairs also boost prefix completion in that context.
+        let comp = mini.suggest("pe", Some("mau"), 3, true, true);
+        assert_eq!(comp.suggestions[0].text, "pergi");
+        // Loaded-from-store pairs behave the same.
+        mini.set_user_word_pairs(&[("mau".to_string(), "datang".to_string(), 5)]);
+        assert_eq!(
+            mini.suggest("", Some("mau"), 3, true, true).suggestions[0].text,
+            "datang"
+        );
+        // Wipe removes personal knowledge entirely.
+        mini.clear_user_words();
+        assert_eq!(
+            mini.suggest("", Some("mau"), 3, true, true).suggestions[0].text,
+            "datang"
+        );
+        let comp = mini.suggest("pe", Some("mau"), 3, true, true);
+        assert_eq!(comp.suggestions[0].text, "pesta");
+    }
+
+    #[test]
+    fn unigram_backoff_tier_covers_unknown_context() {
+        let mut mini = IndonesianPredictionEngine::new();
+        mini.load_from_texts(
+            "kuda\\t9999\\nsapi\\t9000\\nzebra\\t8000\\n",
+            Some(""),
+            Some(""),
+        );
+        // "zebra" is in the lexicon but has no bigram followers: the
+        // unigram-prior tier supplies frequency-ranked candidates.
+        let res = mini.suggest("", Some("zebra"), 3, true, true);
+        assert_eq!(res.suggestions[0].text, "kuda");
+        assert!(!res.suggestions.is_empty());
+        // The context word itself is never echoed back.
+        assert!(!texts(&res).iter().any(|t| t == "zebra"));
     }
 }

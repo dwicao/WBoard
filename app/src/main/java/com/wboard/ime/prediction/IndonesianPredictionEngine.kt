@@ -64,6 +64,18 @@ class IndonesianPredictionEngine : AutoCloseable {
         }
     }
 
+    fun recordUserWordPair(previous: String, word: String) {
+        if (handle != 0L) {
+            runCatching { WBoardRust.nativePredictionRecordWordPair(handle, previous, word) }
+        }
+    }
+
+    fun setUserWordPairs(pairs: Map<Pair<String, String>, Int>) {
+        if (handle == 0L) return
+        val tsv = pairs.entries.joinToString("\n") { "${it.key.first}\t${it.key.second}\t${it.value}" }
+        runCatching { WBoardRust.nativePredictionSetUserBigrams(handle, tsv) }
+    }
+
     fun clearUserWords() {
         if (handle != 0L) {
             runCatching { WBoardRust.nativePredictionClearUserWords(handle) }

@@ -68,6 +68,8 @@ object WBoardRust {
     ): Boolean
     @JvmStatic external fun nativePredictionSetUserWords(handle: Long, tsv: String)
     @JvmStatic external fun nativePredictionRecordWord(handle: Long, word: String)
+    @JvmStatic external fun nativePredictionRecordWordPair(handle: Long, previous: String, word: String)
+    @JvmStatic external fun nativePredictionSetUserBigrams(handle: Long, tsv: String)
     @JvmStatic external fun nativePredictionClearUserWords(handle: Long)
     @JvmStatic external fun nativePredictionIsLoaded(handle: Long): Boolean
     @JvmStatic external fun nativePredictionSuggest(
@@ -92,6 +94,8 @@ object WBoardRust {
     // --- User lexicon / voice / device / audio / updater ---
     @JvmStatic external fun nativeParseUserLexicon(text: String): String
     @JvmStatic external fun nativeRecordUserLexicon(text: String, word: String): String
+    @JvmStatic external fun nativeParseUserBigrams(text: String): String
+    @JvmStatic external fun nativeRecordUserBigram(text: String, previous: String, word: String): String
     @JvmStatic external fun nativeProcessVoiceText(
         rawText: String,
         applyPunctuation: Boolean,

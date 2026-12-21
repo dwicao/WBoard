@@ -28,6 +28,7 @@ import com.wboard.ime.clipboard.ClipboardHistoryStore
 import com.wboard.ime.clipboard.ClipboardPanelView
 import com.wboard.ime.prediction.IndonesianPredictionEngine
 import com.wboard.ime.prediction.IndonesianPredictionEngine.Suggestion
+import com.wboard.ime.prediction.UserBigramStore
 import com.wboard.ime.prediction.UserLexiconStore
 import com.wboard.ime.prefs.WBoardPrefs
 import com.wboard.ime.privacy.PrivacyGuard
@@ -47,6 +48,7 @@ class WBoardImeService : InputMethodService(),
 
     private lateinit var prefs: WBoardPrefs
     private lateinit var userLexiconStore: UserLexiconStore
+    private lateinit var userBigramStore: UserBigramStore
     private lateinit var predictionEngine: IndonesianPredictionEngine
     private lateinit var voiceController: WhisperVoiceController
     private var clipboardManager: ClipboardManager? = null
@@ -98,6 +100,7 @@ class WBoardImeService : InputMethodService(),
         prefs.registerListener(prefListener)
         lastSeenClearedAt = prefs.learnedClearedAt
         userLexiconStore = UserLexiconStore(this)
+        userBigramStore = UserBigramStore(this)
         predictionEngine = IndonesianPredictionEngine()
         voiceController = WhisperVoiceController(this, this)
         clipboardManager = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
@@ -121,6 +124,7 @@ class WBoardImeService : InputMethodService(),
             if (prefs.learnWordsLocally) {
                 runCatching {
                     predictionEngine.setUserWords(userLexiconStore.load())
+                    predictionEngine.setUserWordPairs(userBigramStore.load())
                 }.onSuccess {
                     learnWordsLoaded = true
                 }.onFailure { err ->
@@ -858,6 +862,7 @@ class WBoardImeService : InputMethodService(),
             bgExecutor.execute {
                 runCatching {
                     predictionEngine.setUserWords(userLexiconStore.load())
+                    predictionEngine.setUserWordPairs(userBigramStore.load())
                 }.onFailure { err ->
                     Log.e(TAG, "Failed to load local user lexicon", err)
                 }
@@ -875,6 +880,14 @@ class WBoardImeService : InputMethodService(),
         if (clean.length < 2) return
         predictionEngine.recordUserWord(clean)
         bgExecutor.execute { userLexiconStore.recordWord(clean) }
+        // Pair learning: both commit sites call setPreviousWord(chosen)
+        // before maybeLearnWord, so previousPreviousWord is the word
+        // right before this one — the (previous -> chosen) pair.
+        val prev = previousPreviousWord
+        if (prev != null && prev.length >= 2 && !prev.equals(clean, ignoreCase = true)) {
+            predictionEngine.recordUserWordPair(prev, clean)
+            bgExecutor.execute { userBigramStore.recordPair(prev, clean) }
+        }
     }
 
     private fun refreshSuggestions() {

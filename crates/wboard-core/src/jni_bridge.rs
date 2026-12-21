@@ -367,6 +367,48 @@ pub extern "system" fn Java_com_wboard_ime_bridge_WBoardRust_nativePredictionRec
 }
 
 #[no_mangle]
+pub extern "system" fn Java_com_wboard_ime_bridge_WBoardRust_nativePredictionRecordWordPair<
+    'local,
+>(
+    mut env: JNIEnv<'local>,
+    _this: JObject<'local>,
+    handle: sys::jlong,
+    previous: JString<'local>,
+    word: JString<'local>,
+) {
+    let Some(engine) = engine_from(handle) else {
+        return;
+    };
+    let previous = rust_string(&mut env, &previous);
+    let word = rust_string(&mut env, &word);
+    let mut engine = engine.lock().unwrap_or_else(|p| p.into_inner());
+    engine.record_user_word_pair(&previous, &word);
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_wboard_ime_bridge_WBoardRust_nativePredictionSetUserBigrams<
+    'local,
+>(
+    mut env: JNIEnv<'local>,
+    _this: JObject<'local>,
+    handle: sys::jlong,
+    tsv: JString<'local>,
+) {
+    let Some(engine) = engine_from(handle) else {
+        return;
+    };
+    let tsv = rust_string(&mut env, &tsv);
+    let lexicon = lexicon::UserBigramLexicon::parse(&tsv);
+    let pairs: Vec<(String, String, i32)> = lexicon
+        .entries()
+        .iter()
+        .map(|((prev, word), count)| (prev.clone(), word.clone(), *count))
+        .collect();
+    let mut engine = engine.lock().unwrap_or_else(|p| p.into_inner());
+    engine.set_user_word_pairs(&pairs);
+}
+
+#[no_mangle]
 pub extern "system" fn Java_com_wboard_ime_bridge_WBoardRust_nativePredictionClearUserWords<
     'local,
 >(
@@ -590,6 +632,37 @@ pub extern "system" fn Java_com_wboard_ime_bridge_WBoardRust_nativeRecordUserLex
     let text = rust_string(&mut env, &text);
     let word = rust_string(&mut env, &word);
     let updated = lexicon::record_word_in_tsv(&text, &word);
+    java_string(&mut env, &updated)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_wboard_ime_bridge_WBoardRust_nativeParseUserBigrams<'local>(
+    mut env: JNIEnv<'local>,
+    _this: JObject<'local>,
+    text: JString<'local>,
+) -> JString<'local> {
+    let text = rust_string(&mut env, &text);
+    let lexicon = lexicon::UserBigramLexicon::parse(&text);
+    let records: Vec<String> = lexicon
+        .entries()
+        .iter()
+        .map(|((prev, word), count)| format!("{prev}\t{word}\t{count}"))
+        .collect();
+    java_string(&mut env, &records.join(&SEP.to_string()))
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_wboard_ime_bridge_WBoardRust_nativeRecordUserBigram<'local>(
+    mut env: JNIEnv<'local>,
+    _this: JObject<'local>,
+    text: JString<'local>,
+    previous: JString<'local>,
+    word: JString<'local>,
+) -> JString<'local> {
+    let text = rust_string(&mut env, &text);
+    let previous = rust_string(&mut env, &previous);
+    let word = rust_string(&mut env, &word);
+    let updated = lexicon::record_pair_in_tsv(&text, &previous, &word);
     java_string(&mut env, &updated)
 }
 

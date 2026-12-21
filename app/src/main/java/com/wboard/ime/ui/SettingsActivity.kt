@@ -13,6 +13,7 @@ import android.widget.Toast
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.wboard.ime.R
+import com.wboard.ime.prediction.UserBigramStore
 import com.wboard.ime.prediction.UserLexiconStore
 import com.wboard.ime.prefs.WBoardPrefs
 
@@ -20,6 +21,7 @@ class SettingsActivity : Activity() {
 
     private lateinit var prefs: WBoardPrefs
     private lateinit var userLexiconStore: UserLexiconStore
+    private lateinit var userBigramStore: UserBigramStore
 
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(CompanionTheme.wrapBaseContext(newBase))
@@ -31,6 +33,7 @@ class SettingsActivity : Activity() {
 
         prefs = WBoardPrefs(this)
         userLexiconStore = UserLexiconStore(this)
+        userBigramStore = UserBigramStore(this)
 
         val root = findViewById<View>(R.id.settings_root)
         ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
@@ -47,6 +50,7 @@ class SettingsActivity : Activity() {
 
         findViewById<Button>(R.id.btn_clear_learned).setOnClickListener {
             val cleared = userLexiconStore.clear()
+            userBigramStore.clear()
             // Signal the IME service (same process) to rebuild its
             // in-memory engine now, not at next restart.
             prefs.requestLearnedWordsClear()
