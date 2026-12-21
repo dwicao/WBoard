@@ -46,7 +46,8 @@ object WBoardRust {
         handle: Long,
         unigrams: ByteArray,
         bigrams: ByteArray,
-        shorthands: ByteArray
+        shorthands: ByteArray,
+        trigrams: ByteArray
     ): Boolean
     @JvmStatic external fun nativePredictionSetUserWords(handle: Long, tsv: String)
     @JvmStatic external fun nativePredictionRecordWord(handle: Long, word: String)
@@ -56,6 +57,7 @@ object WBoardRust {
         handle: Long,
         composing: String,
         previousWord: String,
+        previousPreviousWord: String,
         maxResults: Int,
         enableShorthand: Boolean,
         enableAutocorrect: Boolean

@@ -264,6 +264,7 @@ pub extern "system" fn Java_com_wboard_ime_bridge_WBoardRust_nativePredictionLoa
     unigrams: JByteArray<'local>,
     bigrams: JByteArray<'local>,
     shorthands: JByteArray<'local>,
+    trigrams: JByteArray<'local>,
 ) -> sys::jboolean {
     let Some(engine) = engine_from(handle) else {
         return 0;
@@ -272,8 +273,15 @@ pub extern "system" fn Java_com_wboard_ime_bridge_WBoardRust_nativePredictionLoa
     let bigrams = String::from_utf8_lossy(&byte_array(&mut env, &bigrams)).into_owned();
     let shorthands =
         String::from_utf8_lossy(&byte_array(&mut env, &shorthands)).into_owned();
+    let trigrams =
+        String::from_utf8_lossy(&byte_array(&mut env, &trigrams)).into_owned();
     let mut engine = engine.lock().unwrap_or_else(|p| p.into_inner());
-    engine.load_from_texts(&unigrams, Some(&bigrams), Some(&shorthands));
+    engine.load_from_texts_with_trigrams(
+        &unigrams,
+        Some(&bigrams),
+        Some(&shorthands),
+        Some(&trigrams),
+    );
     engine.is_loaded() as sys::jboolean
 }
 
@@ -354,12 +362,14 @@ pub extern "system" fn Java_com_wboard_ime_bridge_WBoardRust_nativePredictionSug
     handle: sys::jlong,
     composing: JString<'local>,
     previous_word: JString<'local>,
+    previous_previous_word: JString<'local>,
     max_results: sys::jint,
     enable_shorthand: sys::jboolean,
     enable_autocorrect: sys::jboolean,
 ) -> JString<'local> {
     let composing = rust_string(&mut env, &composing);
     let previous_word = rust_string(&mut env, &previous_word);
+    let previous_previous_word = rust_string(&mut env, &previous_previous_word);
     let packed = match engine_from(handle) {
         Some(engine) => {
             let engine = engine.lock().unwrap_or_else(|p| p.into_inner());
@@ -371,9 +381,15 @@ pub extern "system" fn Java_com_wboard_ime_bridge_WBoardRust_nativePredictionSug
             } else {
                 Some(previous_word.as_str())
             };
-            let result = engine.suggest(
+            let previous_previous_ref = if previous_previous_word.is_empty() {
+                None
+            } else {
+                Some(previous_previous_word.as_str())
+            };
+            let result = engine.suggest_with_context(
                 &composing,
                 previous_ref,
+                previous_previous_ref,
                 max_results.max(0) as usize,
                 bool_from(enable_shorthand),
                 bool_from(enable_autocorrect),

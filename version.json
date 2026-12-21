@@ -1,12 +1,13 @@
 {
-  "version": "1.0.9",
-  "versionCode": 10,
-  "apkUrl": "https://github.com/dwicao/WBoard/releases/download/v1.0.9/WBoard-v1.0.9-release.apk",
+  "version": "1.1.0",
+  "versionCode": 11,
+  "apkUrl": "https://github.com/dwicao/WBoard/releases/download/v1.1.0/WBoard-v1.1.0-release.apk",
   "sizeBytes": 0,
   "sha256": "",
   "releasedAt": "2026-12-21",
   "notes": [
-    "Port besar ke Rust: seluruh logika aplikasi (mesin prediksi Indonesia, layout keyboard, resolusi tombol Enter, PrivacyGuard, tema, post-processor suara, aturan updater) kini berjalan di core Rust crates/wboard-core lewat JNI; shell Android Kotlin menjadi lapisan tipis saja",
-    "Perbaikan mode gelap: bagian bawah keyboard (background window IME + navigation bar) kini mengikuti tema yang sama dengan tombol — tidak lagi putih saat dark mode — dan ikut berubah langsung saat mode malam sistem diganti selagi keyboard terbuka"
+    "Prediksi kata berikutnya jauh lebih akurat: korpus bigram diperluas dari 508 menjadi 5.168 pasangan (126 -> 188 kata konteks, plus produk sistematis subjek/modal/kata sifat), singkatan baru (bsok, lgsg, cm, otw, hbd, gws, dll), dan ratusan kata sehari-hari yang sebelumnya tertimbun di frekuensi terendah kini di-ranking dengan benar",
+    "Konteks dua kata (trigram): prediksi kini memakai dua kata sebelumnya (mis. \"terima kasih\" -> \"banyak\", \"aku mau\" -> \"pergi\") lewat korpus trigram baru, dan daftar fallback kata pembuka/konektor diperluas dari 3 menjadi 15 kata",
+    "Kosakata modern & gaul baru: promo, ojol, trending, skincare, smartwatch, staycation, rebahan, plus nama kota Indonesia, kuliner, istilah agama, profesi, dan bentuk-bentuk kata kerja turunan umum"
   ]
 }

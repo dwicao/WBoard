@@ -30,13 +30,15 @@ class IndonesianPredictionEngine : AutoCloseable {
     fun loadFromStreams(
         unigramStream: InputStream,
         bigramStream: InputStream?,
-        shorthandStream: InputStream?
+        shorthandStream: InputStream?,
+        trigramStream: InputStream? = null
     ) {
         val unigrams = unigramStream.readBytes()
         val bigrams = bigramStream?.readBytes() ?: ByteArray(0)
         val shorthands = shorthandStream?.readBytes() ?: ByteArray(0)
+        val trigrams = trigramStream?.readBytes() ?: ByteArray(0)
         if (handle != 0L) {
-            WBoardRust.nativePredictionLoad(handle, unigrams, bigrams, shorthands)
+            WBoardRust.nativePredictionLoad(handle, unigrams, bigrams, shorthands, trigrams)
         }
     }
 
@@ -63,7 +65,8 @@ class IndonesianPredictionEngine : AutoCloseable {
         previousWord: String?,
         maxResults: Int = 3,
         enableShorthand: Boolean = true,
-        enableAutocorrect: Boolean = true
+        enableAutocorrect: Boolean = true,
+        previousPreviousWord: String? = null
     ): PredictionResult {
         if (handle == 0L || maxResults <= 0) {
             return PredictionResult(emptyList(), null)
@@ -72,6 +75,7 @@ class IndonesianPredictionEngine : AutoCloseable {
             handle,
             composing,
             previousWord ?: "",
+            previousPreviousWord ?: "",
             maxResults,
             enableShorthand,
             enableAutocorrect

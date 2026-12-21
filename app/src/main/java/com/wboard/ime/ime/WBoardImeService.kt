@@ -69,6 +69,7 @@ class WBoardImeService : InputMethodService(),
 
     private val composingWord = StringBuilder()
     private var previousWord: String? = null
+    private var previousPreviousWord: String? = null
     private var lastAutoCorrected: Pair<String, String>? = null
     private var lastAutoCommitCandidate: String? = null
     private var lastShiftTapTime: Long = 0L
@@ -99,7 +100,9 @@ class WBoardImeService : InputMethodService(),
                 assets.open("dict/id_unigrams.tsv").use { unigrams ->
                     assets.open("dict/id_bigrams.tsv").use { bigrams ->
                         assets.open("dict/id_shorthands.tsv").use { shorthands ->
-                            predictionEngine.loadFromStreams(unigrams, bigrams, shorthands)
+                            assets.open("dict/id_trigrams.tsv").use { trigrams ->
+                                predictionEngine.loadFromStreams(unigrams, bigrams, shorthands, trigrams)
+                            }
                         }
                     }
                 }
@@ -358,7 +361,7 @@ class WBoardImeService : InputMethodService(),
             ic.commitText("${suggestion.text} ", 1)
             lastAutoCorrected = null
         }
-        previousWord = suggestion.text.lowercase()
+        setPreviousWord(suggestion.text.lowercase())
         maybeLearnWord(suggestion.text)
         updateAutoCapitalization()
         refreshKeyboardView()
@@ -578,7 +581,7 @@ class WBoardImeService : InputMethodService(),
             commitComposingRaw()
             ic.commitText(str, 1)
             if (ch == '.' || ch == '?' || ch == '!') {
-                previousWord = null
+                setPreviousWord(null)
             }
             if (shiftState == ShiftState.ONCE && !ch.isWhitespace()) {
                 shiftState = ShiftState.OFF
@@ -606,7 +609,7 @@ class WBoardImeService : InputMethodService(),
             lastAutoCorrected = if (chosen != typed) typed to chosen else null
             composingWord.setLength(0)
             lastAutoCommitCandidate = null
-            previousWord = chosen.lowercase()
+            setPreviousWord(chosen.lowercase())
             maybeLearnWord(chosen)
             lastSpaceTapTime = now
             updateAutoCapitalization()
@@ -625,7 +628,7 @@ class WBoardImeService : InputMethodService(),
                 ic.deleteSurroundingText(1, 0)
                 ic.commitText(". ", 1)
                 lastSpaceTapTime = 0L
-                previousWord = null
+                setPreviousWord(null)
                 updateAutoCapitalization()
                 refreshKeyboardView()
                 refreshSuggestions()
@@ -703,7 +706,7 @@ class WBoardImeService : InputMethodService(),
                 if (!ic.performEditorAction(resolved.actionId)) {
                     sendEnterKeyEvent(ic)
                 }
-                previousWord = null
+                setPreviousWord(null)
             }
             EnterActionResolver.Mode.ENTER_KEY_EVENT -> {
                 // Single-line field with no declared action (common in
@@ -712,7 +715,7 @@ class WBoardImeService : InputMethodService(),
             }
             EnterActionResolver.Mode.NEWLINE -> {
                 ic.commitText("\n", 1)
-                previousWord = null
+                setPreviousWord(null)
                 updateAutoCapitalization()
                 refreshKeyboardView()
             }
@@ -746,10 +749,16 @@ class WBoardImeService : InputMethodService(),
         if (composingWord.isNotEmpty()) {
             val word = composingWord.toString()
             currentInputConnection?.commitText(word, 1)
-            previousWord = word.lowercase()
+            setPreviousWord(word.lowercase())
             composingWord.setLength(0)
             lastAutoCommitCandidate = null
         }
+    }
+
+    /** Shifts the two-word context: current previous becomes previous-previous. */
+    private fun setPreviousWord(word: String?) {
+        previousPreviousWord = previousWord
+        previousWord = word
     }
 
     private fun extractPreviousWordFromCursor() {
@@ -757,10 +766,20 @@ class WBoardImeService : InputMethodService(),
         val trimmed = before.trimEnd()
         if (trimmed.isEmpty() || isSentenceBoundaryChar(before.lastOrNull(), includeNewline = true)) {
             previousWord = null
+            previousPreviousWord = null
             return
         }
-        val lastToken = trimmed.substringAfterLast(' ').substringAfterLast('\n')
+        val lastSep = maxOf(trimmed.lastIndexOf(' '), trimmed.lastIndexOf('\n'))
+        val lastToken = if (lastSep >= 0) trimmed.substring(lastSep + 1) else trimmed
+        val beforeLast = if (lastSep >= 0) trimmed.substring(0, lastSep).trimEnd() else ""
+        val prev2Sep = maxOf(beforeLast.lastIndexOf(' '), beforeLast.lastIndexOf('\n'))
+        val prev2Token = when {
+            beforeLast.isEmpty() -> ""
+            prev2Sep >= 0 -> beforeLast.substring(prev2Sep + 1)
+            else -> beforeLast
+        }
         previousWord = lastToken.takeIf { token -> token.any { it.isLetter() } }?.lowercase()
+        previousPreviousWord = prev2Token.takeIf { token -> token.any { it.isLetter() } }?.lowercase()
     }
 
     private fun updateAutoCapitalization() {
@@ -813,7 +832,8 @@ class WBoardImeService : InputMethodService(),
             previousWord = previousWord,
             maxResults = 3,
             enableShorthand = prefs.shorthandExpansionEnabled,
-            enableAutocorrect = prefs.autocorrectEnabled && fieldPolicy.allowAutocorrect
+            enableAutocorrect = prefs.autocorrectEnabled && fieldPolicy.allowAutocorrect,
+            previousPreviousWord = previousPreviousWord
         )
         lastAutoCommitCandidate = res.autoCommitCandidate
         strip.setSuggestions(res.suggestions)

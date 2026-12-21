@@ -15,7 +15,8 @@ Minimalist, lightweight, privacy-first Android keyboard (IME) with native in-app
 - **Ultra-Lightweight UI**: Canvas-rendered `WBoardKeyboardView` and `SuggestionStripView` with zero bloated UI frameworks (~minimal APK footprint).
 - **Native Indonesian Prediction (`IndonesianPredictionEngine`)**:
   - Trie-based prefix completion over curated Indonesian vocabulary (`assets/dict/id_unigrams.tsv`)
-  - Bigram next-word prediction (`assets/dict/id_bigrams.tsv`), also used to rank completions of the word being typed by the previous-word context; the previous word is normalized through shorthand expansion and clitic stripping (`yg` → `yang`, `rumahnya` → `rumah`) before lookup
+  - Bigram next-word prediction (`assets/dict/id_bigrams.tsv`, 5k+ pairs), also used to rank completions of the word being typed by the previous-word context; the previous word is normalized through shorthand expansion and clitic stripping (`yg` → `yang`, `rumahnya` → `rumah`) before lookup
+  - Two-word (trigram) context (`assets/dict/id_trigrams.tsv`): the word before the previous one further boosts next-word predictions and completions (e.g. `terima kasih` → `banyak`, `aku mau` → `pergi`)
   - Indonesian shorthand expansion (`yg` → `yang`, `tdk` → `tidak`, etc. via `assets/dict/id_shorthands.tsv`)
   - QWERTY-proximity weighted Damerau-Levenshtein typo correction with immediate Backspace undo; two-edit typos on long words are suggested but never auto-committed, and unknown words (names, queries) always keep a verbatim chip
   - Autocorrect auto-commit is disabled in search/go/custom-action fields, so queries, product names, and URLs stay exactly as typed (completions remain tappable)
@@ -43,7 +44,7 @@ JNI (`com.wboard.ime.bridge.WBoardRust`).
 - `app/src/main/java/com/wboard/ime/privacy/` — `PrivacyGuard` facade
 - `app/src/main/java/com/wboard/ime/prefs/` — `WBoardPrefs` (SharedPreferences storage; enum rules in Rust)
 - `app/src/main/java/com/wboard/ime/ui/` — `MainActivity`, `SettingsActivity`, `KeyboardTheme` facade
-- `app/src/main/assets/dict/` — Indonesian unigram, bigram, and shorthand TSV lexicons
+- `app/src/main/assets/dict/` — Indonesian unigram, bigram, trigram, and shorthand TSV lexicons
 
 The keyboard's bottom strip (IME window background and navigation bar) is
 painted from the same Rust-resolved theme as the keys, and re-resolves live

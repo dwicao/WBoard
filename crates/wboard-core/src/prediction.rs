@@ -11,14 +11,21 @@ use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap, HashSet};
 
 const BASE_USER_FREQ: i32 = 650;
-const FUZZY_MIN_FREQ: i32 = 300;
+const FUZZY_MIN_FREQ: i32 = 220;
 const AUTO_COMMIT_MAX_DIST: f64 = 1.15;
-const MAX_BEST_FIRST_VISITS: usize = 1200;
+const MAX_BEST_FIRST_VISITS: usize = 3000;
 const BIGRAM_BOOST_MULTIPLIER: i32 = 6;
+const TRIGRAM_BOOST: i32 = 3;
 
 const INDONESIAN_CLITICS: [&str; 7] = ["nya", "ku", "mu", "lah", "kah", "pun", "kan"];
-const DEFAULT_STARTERS: [&str; 3] = ["saya", "selamat", "halo"];
-const DEFAULT_CONNECTORS: [&str; 3] = ["yang", "dan", "di"];
+const DEFAULT_STARTERS: [&str; 15] = [
+    "saya", "aku", "selamat", "halo", "kamu", "dia", "kami", "kita", "hai", "hei", "oh",
+    "ya", "bang", "kak", "assalamualaikum",
+];
+const DEFAULT_CONNECTORS: [&str; 15] = [
+    "yang", "dan", "di", "ke", "dari", "untuk", "dengan", "adalah", "ada", "akan", "sudah",
+    "juga", "tidak", "ini", "itu",
+];
 
 fn adjacent_keys(ch: char) -> &'static str {
     match ch {
@@ -96,6 +103,7 @@ pub struct IndonesianPredictionEngine {
     lexicon: HashMap<String, i32>,
     words_by_length: HashMap<usize, Vec<WordEntry>>,
     bigrams: HashMap<String, Vec<WordEntry>>,
+    trigrams: HashMap<(String, String), Vec<WordEntry>>,
     shorthands: HashMap<String, String>,
     user_words: HashMap<String, i32>,
     is_loaded: bool,
@@ -126,6 +134,16 @@ impl IndonesianPredictionEngine {
         unigrams: &str,
         bigrams: Option<&str>,
         shorthands: Option<&str>,
+    ) {
+        self.load_from_texts_with_trigrams(unigrams, bigrams, shorthands, None);
+    }
+
+    pub fn load_from_texts_with_trigrams(
+        &mut self,
+        unigrams: &str,
+        bigrams: Option<&str>,
+        shorthands: Option<&str>,
+        trigrams: Option<&str>,
     ) {
         self.clear_base();
 
@@ -171,7 +189,7 @@ impl IndonesianPredictionEngine {
             }
             for (key, mut list) in grouped {
                 list.sort_by(|a, b| b.freq.cmp(&a.freq));
-                list.truncate(6);
+                list.truncate(10);
                 self.bigrams.insert(key, list);
             }
         }
@@ -193,6 +211,37 @@ impl IndonesianPredictionEngine {
                 if !short_form.is_empty() && !full_form.is_empty() {
                     self.shorthands.insert(short_form, full_form);
                 }
+            }
+        }
+
+        if let Some(trigram_text) = trigrams {
+            let mut grouped: HashMap<(String, String), Vec<WordEntry>> = HashMap::new();
+            for raw in trigram_text.lines() {
+                let line = raw.trim();
+                if line.is_empty() || line.starts_with('#') {
+                    continue;
+                }
+                let parts: Vec<&str> = line.split('\t').collect();
+                if parts.len() < 4 {
+                    continue;
+                }
+                let w1 = harden_word(parts[0]);
+                let w2 = harden_word(parts[1]);
+                let w3 = harden_word(parts[2]);
+                let Ok(freq) = parts[3].trim().parse::<i32>() else {
+                    continue;
+                };
+                if !w1.is_empty() && !w2.is_empty() && !w3.is_empty() && freq > 0 {
+                    grouped
+                        .entry((w1, w2))
+                        .or_default()
+                        .push(WordEntry { word: w3, freq });
+                }
+            }
+            for (key, mut list) in grouped {
+                list.sort_by(|a, b| b.freq.cmp(&a.freq));
+                list.truncate(10);
+                self.trigrams.insert(key, list);
             }
         }
 
@@ -243,6 +292,47 @@ impl IndonesianPredictionEngine {
         enable_shorthand: bool,
         enable_autocorrect: bool,
     ) -> PredictionResult {
+        self.suggest_inner(
+            composing,
+            previous_word,
+            None,
+            max_results,
+            enable_shorthand,
+            enable_autocorrect,
+        )
+    }
+
+    /// Like [`Self::suggest`] but with two-word context: `previous_previous_word`
+    /// is the word before `previous_word`, letting trigram followers boost
+    /// both next-word predictions and prefix completions.
+    pub fn suggest_with_context(
+        &self,
+        composing: &str,
+        previous_word: Option<&str>,
+        previous_previous_word: Option<&str>,
+        max_results: usize,
+        enable_shorthand: bool,
+        enable_autocorrect: bool,
+    ) -> PredictionResult {
+        self.suggest_inner(
+            composing,
+            previous_word,
+            previous_previous_word,
+            max_results,
+            enable_shorthand,
+            enable_autocorrect,
+        )
+    }
+
+    fn suggest_inner(
+        &self,
+        composing: &str,
+        previous_word: Option<&str>,
+        previous_previous_word: Option<&str>,
+        max_results: usize,
+        enable_shorthand: bool,
+        enable_autocorrect: bool,
+    ) -> PredictionResult {
         if max_results == 0 {
             return PredictionResult {
                 suggestions: Vec::new(),
@@ -252,7 +342,7 @@ impl IndonesianPredictionEngine {
 
         let trimmed = composing.trim();
         if trimmed.is_empty() {
-            return self.suggest_next_word(previous_word, max_results);
+            return self.suggest_next_word(previous_word, previous_previous_word, max_results);
         }
 
         let lower = trimmed.to_lowercase();
@@ -284,7 +374,7 @@ impl IndonesianPredictionEngine {
 
         // Bigram followers of the previous word boost both prefix
         // completions and fuzzy corrections below.
-        let follower_freq = self.follower_freq_for(previous_word);
+        let follower_freq = self.follower_freq_for(previous_word, previous_previous_word);
 
         // 2. Best-First Top-K prefix completions from Trie
         let exact_known = self.lexicon.contains_key(&lower) || self.user_words.contains_key(&lower);
@@ -432,13 +522,18 @@ impl IndonesianPredictionEngine {
         }
     }
 
-    fn suggest_next_word(&self, previous_word: Option<&str>, max_results: usize) -> PredictionResult {
+    fn suggest_next_word(
+        &self,
+        previous_word: Option<&str>,
+        previous_previous_word: Option<&str>,
+        max_results: usize,
+    ) -> PredictionResult {
         let has_prev = previous_word.map(|w| !w.trim().is_empty()).unwrap_or(false);
         let mut result: Vec<Suggestion> = Vec::with_capacity(max_results);
         let mut seen: HashSet<String> = HashSet::new();
 
         let mut followers: Vec<(String, i32)> = self
-            .follower_freq_for(previous_word)
+            .follower_freq_for(previous_word, previous_previous_word)
             .into_iter()
             .collect();
         followers.sort_by(|a, b| b.1.cmp(&a.1));
@@ -482,7 +577,11 @@ impl IndonesianPredictionEngine {
     /// Bigram followers for `previous_word`, merging every normalized form
     /// of it: the word itself, its shorthand expansion, and its
     /// clitic-stem when that stem has bigrams. Frequencies merge by max.
-    fn follower_freq_for(&self, previous_word: Option<&str>) -> HashMap<String, i32> {
+    fn follower_freq_for(
+        &self,
+        previous_word: Option<&str>,
+        previous_previous_word: Option<&str>,
+    ) -> HashMap<String, i32> {
         let Some(raw_prev) = previous_word else {
             return HashMap::new();
         };
@@ -524,6 +623,36 @@ impl IndonesianPredictionEngine {
                 }
             }
         }
+
+        // Trigram context: followers of (previous_previous, previous) pairs
+        // across every normalized form combination, boosted so an exact
+        // two-word context outranks single-word bigram followers.
+        if let Some(raw_prev2) = previous_previous_word {
+            let prev2 = raw_prev2.trim().to_lowercase();
+            if !prev2.is_empty() {
+                let mut forms2: Vec<String> = vec![prev2.clone()];
+                if let Some(expanded2) = self.shorthands.get(&prev2) {
+                    if expanded2 != &prev2 {
+                        forms2.push(expanded2.clone());
+                    }
+                }
+                for f2 in &forms2 {
+                    for f1 in &forms {
+                        if let Some(entries) =
+                            self.trigrams.get(&(f2.clone(), f1.clone()))
+                        {
+                            for entry in entries {
+                                let boosted = entry.freq * TRIGRAM_BOOST;
+                                let existing = out.get(&entry.word).copied();
+                                if existing.is_none() || boosted > existing.unwrap() {
+                                    out.insert(entry.word.clone(), boosted);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
         out
     }
 
@@ -534,6 +663,7 @@ impl IndonesianPredictionEngine {
         self.lexicon.clear();
         self.words_by_length.clear();
         self.bigrams.clear();
+        self.trigrams.clear();
         self.shorthands.clear();
     }
 
@@ -1014,6 +1144,91 @@ mod tests {
         assert_eq!(
             full.suggest("", Some("sudah"), 3, true, true).suggestions[0].text,
             "sampai"
+        );
+    }
+
+    #[test]
+    fn trigram_next_word_beats_plain_bigram() {
+        let mut mini = IndonesianPredictionEngine::new();
+        mini.load_from_texts_with_trigrams(
+            "saya\t9000\nmau\t9000\npergi\t8000\ndatang\t9500\nmakan\t7000\n",
+            Some("mau\tdatang\t950\nmau\tmakan\t900\n"),
+            Some(""),
+            Some("saya\tmau\tpergi\t900\n"),
+        );
+        // Single-word context: the plain bigram winner leads.
+        let plain = mini.suggest("", Some("mau"), 3, true, true);
+        assert_eq!(plain.suggestions[0].text, "datang");
+        // Two-word context: the trigram follower outranks it.
+        let with_ctx =
+            mini.suggest_with_context("", Some("mau"), Some("saya"), 3, true, true);
+        assert_eq!(with_ctx.suggestions[0].text, "pergi");
+    }
+
+    #[test]
+    fn trigram_boosts_prefix_completion() {
+        let mut mini = IndonesianPredictionEngine::new();
+        mini.load_from_texts_with_trigrams(
+            "terima\t9000\nkasih\t9000\nbanyak\t3000\nbagus\t8000\nbaik\t6000\n",
+            Some(""),
+            Some(""),
+            Some("terima\tkasih\tbanyak\t900\n"),
+        );
+        let plain = mini.suggest("ba", Some("kasih"), 3, true, true);
+        assert_eq!(plain.suggestions[0].text, "bagus");
+        let with_ctx =
+            mini.suggest_with_context("ba", Some("kasih"), Some("terima"), 3, true, true);
+        assert_eq!(with_ctx.suggestions[0].text, "banyak");
+    }
+
+    #[test]
+    fn bundled_corpus_expanded_coverage() {
+        let base = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../app/src/main/assets/dict"
+        );
+        let unigrams = std::fs::read_to_string(format!("{base}/id_unigrams.tsv")).unwrap();
+        let bigrams = std::fs::read_to_string(format!("{base}/id_bigrams.tsv")).unwrap();
+        let shorthands = std::fs::read_to_string(format!("{base}/id_shorthands.tsv")).unwrap();
+        let trigrams = std::fs::read_to_string(format!("{base}/id_trigrams.tsv")).unwrap();
+
+        let mut full = IndonesianPredictionEngine::new();
+        full.load_from_texts_with_trigrams(
+            &unigrams,
+            Some(&bigrams),
+            Some(&shorthands),
+            Some(&trigrams),
+        );
+        assert!(full.is_loaded());
+
+        // Expanded bigram coverage: besok -> pagi is the top follower now.
+        assert_eq!(
+            full.suggest("", Some("besok"), 3, true, true).suggestions[0].text,
+            "pagi"
+        );
+        // Trigram context: terima kasih -> banyak.
+        assert_eq!(
+            full.suggest_with_context("", Some("kasih"), Some("terima"), 3, true, true)
+                .suggestions[0]
+                .text,
+            "banyak"
+        );
+        // New modern vocabulary is completable.
+        assert_eq!(
+            full.suggest("smartw", None, 3, true, true).suggestions[0].text,
+            "smartwatch"
+        );
+        // Raised everyday word completing as expected.
+        assert_eq!(
+            full.suggest("rendan", None, 3, true, true).suggestions[0].text,
+            "rendang"
+        );
+        // New shorthand expansion.
+        assert_eq!(
+            full.suggest("bsok", None, 3, true, true)
+                .auto_commit_candidate
+                .as_deref(),
+            Some("besok")
         );
     }
 }
