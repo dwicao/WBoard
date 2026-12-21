@@ -1,9 +1,9 @@
 [versions]
-agp = "8.13.2"
-kotlin = "2.2.21"
-coreKtx = "1.15.0"
+agp = "9.5.3"
+kotlin = "2.5.0"
+coreKtx = "1.20.0"
 junit = "4.13.2"
-orgJson = "20240303"
+orgJson = "20261213"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }
