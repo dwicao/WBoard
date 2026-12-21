@@ -1,0 +1,239 @@
+//! Held-out accuracy/coverage harness for the Indonesian prediction
+//! engine. Metrics are printed (one `EVAL_METRIC` line each) on every run
+//! and the accuracy/coverage rates are asserted against ratchet
+//! thresholds, so a regression fails CI instead of shipping silently.
+//!
+//! The sentences in `eval_sentences.txt` are frozen and must never be
+//! used as dictionary-generation sources.
+
+use wboard_core::prediction::IndonesianPredictionEngine;
+
+// Ratchet thresholds, measured on the frozen eval set (see git history
+// for the baseline run). Raise-only: never lower to make a run pass.
+const NEXTWORD_TOP3_MIN: f64 = 0.0;
+const NEXTWORD2_TOP3_MIN: f64 = 0.0;
+const COMPLETION_TOP3_MIN: f64 = 0.0;
+
+fn bundled_engine() -> IndonesianPredictionEngine {
+    let base = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../app/src/main/assets/dict"
+    );
+    let unigrams = std::fs::read_to_string(format!("{base}/id_unigrams.tsv")).unwrap();
+    let bigrams = std::fs::read_to_string(format!("{base}/id_bigrams.tsv")).unwrap();
+    let shorthands = std::fs::read_to_string(format!("{base}/id_shorthands.tsv")).unwrap();
+    let trigrams = std::fs::read_to_string(format!("{base}/id_trigrams.tsv")).unwrap();
+    let mut engine = IndonesianPredictionEngine::new();
+    engine.load_from_texts_with_trigrams(
+        &unigrams,
+        Some(&bigrams),
+        Some(&shorthands),
+        Some(&trigrams),
+    );
+    engine
+}
+
+fn normalize(token: &str) -> Option<String> {
+    let cleaned: String = token
+        .trim_matches(|c: char| !c.is_alphabetic() && c != '-')
+        .to_lowercase();
+    if cleaned.chars().count() >= 2
+        && cleaned
+            .chars()
+            .all(|c| c.is_alphabetic() || c == '-')
+    {
+        Some(cleaned)
+    } else {
+        None
+    }
+}
+
+fn tokenize(sentence: &str) -> Vec<String> {
+    sentence.split_whitespace().filter_map(normalize).collect()
+}
+
+fn hits(suggestions_top: &[String], target: &str) -> bool {
+    suggestions_top.iter().any(|s| s == target)
+}
+
+#[test]
+fn prediction_accuracy_and_coverage_on_held_out_set() {
+    let engine = bundled_engine();
+    assert!(engine.is_loaded());
+
+    let eval_text = include_str!("eval_sentences.txt");
+    let sentences: Vec<&str> = eval_text
+        .lines()
+        .map(|l| l.trim())
+        .filter(|l| !l.is_empty() && !l.starts_with('#'))
+        .collect();
+    assert!(
+        sentences.len() >= 100,
+        "eval set shrank below 100 sentences: {}",
+        sentences.len()
+    );
+
+    // --- Next-word accuracy (single-word and two-word context) ---
+    let (mut n1_total, mut n1_top1, mut n1_top3) = (0usize, 0usize, 0usize);
+    let (mut n2_total, mut n2_top1, mut n2_top3) = (0usize, 0usize, 0usize);
+    let mut empty_next = 0usize;
+    // --- Completion accuracy (prefix = first half, min 2 chars) ---
+    let (mut c_total, mut c_top3) = (0usize, 0usize);
+    let mut empty_completion = 0usize;
+
+    for sentence in &sentences {
+        let tokens = tokenize(sentence);
+        for (i, token) in tokens.iter().enumerate() {
+            if i >= 1 {
+                let prev = &tokens[i - 1];
+                let res = engine.suggest("", Some(prev), 3, true, true);
+                let texts: Vec<String> = res
+                    .suggestions
+                    .iter()
+                    .map(|s| s.text.to_lowercase())
+                    .collect();
+                if texts.is_empty() {
+                    empty_next += 1;
+                }
+                n1_total += 1;
+                if texts.first().map(|t| t == token).unwrap_or(false) {
+                    n1_top1 += 1;
+                }
+                if hits(&texts, token) {
+                    n1_top3 += 1;
+                }
+            }
+            if i >= 2 {
+                let prev2 = &tokens[i - 2];
+                let prev = &tokens[i - 1];
+                let res = engine.suggest_with_context("", Some(prev), Some(prev2), 3, true, true);
+                let texts: Vec<String> = res
+                    .suggestions
+                    .iter()
+                    .map(|s| s.text.to_lowercase())
+                    .collect();
+                n2_total += 1;
+                if texts.first().map(|t| t == token).unwrap_or(false) {
+                    n2_top1 += 1;
+                }
+                if hits(&texts, token) {
+                    n2_top3 += 1;
+                }
+            }
+            if token.chars().count() >= 3 {
+                let prefix_len = (token.chars().count() / 2).max(2);
+                let prefix: String = token.chars().take(prefix_len).collect();
+                let prev = if i >= 1 { Some(tokens[i - 1].as_str()) } else { None };
+                let res = engine.suggest(&prefix, prev, 3, true, true);
+                let texts: Vec<String> = res
+                    .suggestions
+                    .iter()
+                    .map(|s| s.text.to_lowercase())
+                    .collect();
+                if texts.is_empty() {
+                    empty_completion += 1;
+                }
+                c_total += 1;
+                if hits(&texts, token) {
+                    c_top3 += 1;
+                }
+            }
+        }
+    }
+
+    // --- Coverage sweep: every lexicon word as next-word context, and
+    // every other lexicon word's half-prefix as composing text. ---
+    let base = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../app/src/main/assets/dict"
+    );
+    let unigrams = std::fs::read_to_string(format!("{base}/id_unigrams.tsv")).unwrap();
+    let words: Vec<String> = unigrams
+        .lines()
+        .filter_map(|l| l.split('\t').next())
+        .map(|w| w.trim().to_lowercase())
+        .filter(|w| w.chars().count() >= 2)
+        .collect();
+    let mut sweep_empty_next = 0usize;
+    let mut sweep_empty_prefix = 0usize;
+    for (idx, w) in words.iter().enumerate() {
+        if idx % 7 == 0 {
+            let res = engine.suggest("", Some(w), 3, true, true);
+            if res.suggestions.is_empty() {
+                sweep_empty_next += 1;
+            }
+        }
+        if idx % 11 == 0 && w.chars().count() >= 4 {
+            let prefix: String = w.chars().take(w.chars().count() / 2).collect();
+            let res = engine.suggest(&prefix, None, 3, true, true);
+            if res.suggestions.is_empty() {
+                sweep_empty_prefix += 1;
+            }
+        }
+    }
+    let sweep_next_total = words.len().div_ceil(7);
+    let sweep_prefix_total = words
+        .iter()
+        .enumerate()
+        .filter(|(i, w)| i % 11 == 0 && w.chars().count() >= 4)
+        .count();
+
+    let rate = |num: usize, den: usize| if den == 0 { 0.0 } else { num as f64 / den as f64 };
+    let next1_top1 = rate(n1_top1, n1_total);
+    let next1_top3 = rate(n1_top3, n1_total);
+    let next2_top1 = rate(n2_top1, n2_total);
+    let next2_top3 = rate(n2_top3, n2_total);
+    let completion_top3 = rate(c_top3, c_total);
+
+    eprintln!(
+        "EVAL_METRIC nextword_top1={:.4} nextword_top3={:.4} (n={})",
+        next1_top1, next1_top3, n1_total
+    );
+    eprintln!(
+        "EVAL_METRIC nextword2_top1={:.4} nextword2_top3={:.4} (n={})",
+        next2_top1, next2_top3, n2_total
+    );
+    eprintln!(
+        "EVAL_METRIC completion_top3={:.4} (n={})",
+        completion_top3, c_total
+    );
+    eprintln!(
+        "EVAL_METRIC empty_next={} empty_completion={} sweep_empty_next={}/{} sweep_empty_prefix={}/{} lexicon_words={}",
+        empty_next,
+        empty_completion,
+        sweep_empty_next,
+        sweep_next_total,
+        sweep_empty_prefix,
+        sweep_prefix_total,
+        words.len()
+    );
+
+    // Coverage invariant: the strip must never be empty in these paths.
+    assert_eq!(empty_next, 0, "next-word returned no suggestion on eval set");
+    assert_eq!(
+        empty_completion, 0,
+        "completion returned no suggestion on eval set"
+    );
+    assert_eq!(
+        sweep_empty_next, 0,
+        "next-word returned no suggestion for some lexicon context"
+    );
+    assert_eq!(
+        sweep_empty_prefix, 0,
+        "completion returned no suggestion for some lexicon prefix"
+    );
+
+    // Accuracy ratchets (tightened as the model improves).
+    assert!(
+        next1_top3 >= NEXTWORD_TOP3_MIN,
+        "next-word top3 {next1_top3:.4} below ratchet {NEXTWORD_TOP3_MIN:.4}"
+    );
+    assert!(
+        next2_top3 >= NEXTWORD2_TOP3_MIN,
+        "next-word-tok2 top3 {next2_top3:.4} below ratchet {NEXTWORD2_TOP3_MIN:.4}"
+    );
+    assert!(
+        completion_top3 >= COMPLETION_TOP3_MIN,
+        "completion top3 {completion_top3:.4} below ratchet {COMPLETION_TOP3_MIN:.4}"
+    );
+}

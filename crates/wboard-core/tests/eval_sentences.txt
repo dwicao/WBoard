@@ -1,0 +1,104 @@
+# Held-out evaluation sentences for prediction accuracy (Step 1 of the
+# coverage/accuracy plan). Frozen on purpose: these sentences must NOT be
+# used as generation sources for the dictionary corpus, or the measured
+# accuracy stops meaning anything. Styles are deliberately mixed
+# (chat, formal, news, family, school, business, health, tech).
+Besok pagi saya berangkat ke kantor lebih awal karena ada rapat penting dengan klien baru.
+Tolong kirimkan laporan keuangan bulan ini sebelum jam lima sore ya.
+Ibu sudah memasak rendang dan menggoreng tempe untuk makan malam nanti.
+Anak anak bermain bola di lapangan belakang sekolah sampai matahari terbenam.
+Dia membaca buku sejarah sambil menunggu kereta di stasiun yang ramai itu.
+Harga beras naik lagi minggu ini kata pedagang di pasar tradisional dekat rumah.
+Saya lupa membawa payung padahal di luar sudah mulai gerimis sejak tadi siang.
+Terima kasih banyak atas bantuannya kemarin sore waktu kami pindahan rumah.
+Kamu sudah makan siang belum atau mau ikut aku ke kantin sekarang saja.
+Besok minggu kami sekeluarga pergi liburan ke pantai di kota sebelah.
+Dokter bilang tekanan darah saya agak tinggi jadi harus mengurangi garam.
+Dia mengirim pesan singkat bahwa paketnya sudah tiba di rumah tadi malam.
+Rapat direksi memutuskan untuk membuka cabang baru di kota Semarang tahun depan.
+Para siswa mengerjakan soal matematika dengan tenang di ruang ujian lantai dua.
+Saya sangat senang akhirnya lulus ujian dan bisa merayakan bersama keluarga.
+Kopi buatanmu rasanya enak sekali ditambah sedikit gula aren dari warung itu.
+Mobil merah itu berhenti mendadak di depan gang rumah tetangga kami.
+Dia belajar bahasa Inggris setiap malam agar bisa bekerja di luar negeri.
+Jangan lupa kunci pintu gerbang sebelum tidur nanti malam ya nak.
+Sate ayam di warung dekat stasiun itu selalu ramai pembeli setiap Jumat.
+Kemarin kami menonton film dokumenter tentang gunung tertinggi di Indonesia.
+Ibu guru meminta semua siswa membawa alat tulis dan buku gambar besok pagi.
+Dia tersenyum lebar saat mendengar kabar baik dari adiknya yang merantau.
+Saya akan menitipkan kue untuk nenek kalau sempat mampir ke pasar nanti.
+Cuaca hari ini panas sekali jadi sebaiknya kita berenang di kolam saja.
+Tiket pesawat ke Bali sudah habis untuk tanggal liburan sekolah nanti.
+Dia bekerja sebagai perawat di rumah sakit dekat rumah orang tuanya.
+Tolong ambilkan dokumen itu dari laci meja sebelah kanan pintu masuk.
+Kami berencana memperbaiki atap rumah sebelum musim hujan tiba bulan depan.
+Anak itu menangis karena mainannya rusak dimainkan temannya di taman.
+Saya sudah transfer uang sewa kos untuk bulan ini ke nomor rekening itu.
+Bangsa Indonesia memiliki ribuan pulau yang tersebar dari Sabang sampai Merauke.
+Pemain muda itu mencetak gol penentu pada menit terakhir pertandingan semifinal.
+Dia mengajar les privat matematika untuk murid kelas enam setiap Sabtu.
+Jangan berisik ada bayi sedang tidur di kamar sebelah sejak tadi.
+Kami membutuhkan lima ratus ribu rupiah untuk membeli mesin cuci baru.
+Rasa kantukku hilang setelah mandi air dingin dan minum segelas kopi.
+Dia menabung sedikit demi sedikit agar bisa umroh bersama ibunya tahun ini.
+Surat lamaran kerja itu sudah saya kirimkan lewat pos kemarin lusa.
+Kucing peliharaan tetangga sering tidur di atas kap mobil ayahku.
+Besok kita gotong royong membersihkan selokan di lingkungan RT kita.
+Saya merasa lebih baik setelah berobat dan istirahat dua hari penuh.
+Dia menolak tawaran pekerjaan itu karena gajinya lebih kecil dari sekarang.
+Penduduk desa itu bergotong royong membangun jembatan bambu di atas sungai.
+Kamu mau pesan nasi goreng atau mie rebus untuk makan siang ini.
+Harga tiket kereta api kelas ekonomi naik sedikit mulai bulan depan.
+Dia menyimpan foto foto lama keluarganya di dalam kotak kayu peninggalan kakek.
+Tolong matikan lampu dapur dan kunci jendela sebelum berangkat kerja.
+Para petani di daerah itu mulai menanam padi setelah hujan turun deras.
+Saya menunggu balasan darinya sejak pagi tapi belum ada kabar sama sekali.
+Ibu memasak sayur asem dan ikan asin untuk makan siang keluarga kami hari ini.
+Ayahku memperbaiki sepeda motornya sendiri di garasi sejak subuh tadi.
+Dia bercita cita menjadi guru karena ingin mengabdi di kampung halamannya.
+Kami sepakat untuk berkumpul di rumah Sari pada Sabtu malam nanti.
+Buku tabungan itu tertinggal di tas sekolahnya sejak kemarin sore.
+Dia menasihati adiknya agar tidak bermain jauh dari rumah saat maghrib.
+Harga emas hari ini turun tajam mengikuti pasar dunia katanya di berita pagi.
+Saya membeli sepatu lari baru karena yang lama sudah sobek di bagian tumit.
+Kakek nenek kami tinggal di desa kecil dekat pegunungan sejak lama.
+Dia membawa bekal nasi dan telur balado untuk makan siang di kantor.
+Tolong sampaikan salam saya kepada orang tuanya di kampung halaman.
+Kami berlibur ke Dieng dan melihat matahari terbit dari bukit Sikunir.
+Antri di loket tidak terlalu panjang jadi tiket bisa langsung didapat.
+Dia selalu bangun jam empat pagi untuk sholat subuh dan berolahraga.
+Kebun cabai milik pamanku rusak diserang hama musim kemarau ini.
+Saya merasa bangga bisa membantu tetangga yang rumahnya kebanjiran minggu lalu.
+Dia mengirimkan undangan pernikahan kepada seluruh kerabat dekat dan jauh.
+Kita harus berhati hati berkendara karena jalan itu licin saat hujan.
+Toko buku itu menjual novel novel lama dengan harga sangat miring.
+Dia meminjamkan motornya kepadaku selama motorku masuk bengkel minggu ini.
+Ibu mertua saya membuat kue lapis legit untuk lebaran tahun ini.
+Kami berjanji akan pulang kampung lebih awal agar tidak terjebak macet.
+Anakku pulang sekolah dengan gembira karena mendapat nilai tinggi hari ini.
+Dia berlatih pidato setiap sore untuk lomba di tingkat kabupaten nanti.
+Saya ingin sekali mengunjungi museum nasional di Jakarta bersama keluarga.
+Harga cabai merah melonjak tajam menjelang perayaan hari besar nanti.
+Dia menelepon ibunya setiap Minggu sore untuk sekadar melepas rindu.
+Kita bisa memesan ojek online dari sini sampai ke stasiun kereta.
+Suasana di kafe itu nyaman sekali untuk mengerjakan tugas kelompok kami.
+Dia mewarisi rumah tua di pinggir sawah dari mendiang kakeknya.
+Saya tidak menyangka harga sewa kontrakan di daerah itu naik dua kali lipat.
+Besok ada pasar malam di alun alun kota sampai akhir pekan ini.
+Dia mengantar adiknya les tambahan naik sepeda setiap Selasa dan Kamis.
+Tolong bacakan pengumuman itu keras keras agar semua warga mendengarnya.
+Kami memasang lampu hias di halaman rumah untuk menyambut bulan puasa.
+Dia bekerja lembur sampai larut malam demi menyelesaikan proyek kantornya.
+Saya membeli oleh oleh keripik singkong untuk tetangga sekampung halaman.
+Kondisi jalan menuju lokasi wisata itu mulai membaik setelah diperbaiki.
+Dia berjanji menyumbangkan sebagian rezekinya untuk pembangunan masjid desa.
+Kami melihat burung burung beterbangan kembali ke sarangnya menjelang senja.
+Tiket konser band favoritku habis dalam hitungan menit sejak dibuka.
+Dia belajar memasak rendang dari neneknya yang berasal dari Padang.
+Saya titip pesan kepada satpam agar paket itu disimpan di pos keamanan.
+Banjir setinggi lutut orang dewasa merendam puluhan rumah di bantaran kali.
+Dia merenovasi dapurnya agar lebih lega untuk memasak bersama keluarga.
+Kami berangkat subuh agar tiba di lokasi pendakian sebelum matahari panas.
+Harga daging sapi naik menjelang kurban sehingga banyak warga menunda belanja.
+Dia menanam pohon mangga di halaman belakang rumah barunya itu.
+Saya merasa tenang sekali mendengar lantunan ayat suci dari masjid dekat rumah.
