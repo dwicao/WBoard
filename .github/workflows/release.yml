@@ -62,7 +62,8 @@ jobs:
         run: cargo test --manifest-path crates/wboard-core/Cargo.toml
 
       - name: Build Rust core for Android (arm64-v8a + armeabi-v7a)
-        run: cargo ndk -t arm64-v8a -t armeabi-v7a -o app/src/main/jniLibs build --release --manifest-path crates/wboard-core/Cargo.toml
+        working-directory: crates/wboard-core
+        run: cargo ndk -t arm64-v8a -t armeabi-v7a -o ../../app/src/main/jniLibs build --release
 
       - name: Make gradlew executable
         run: chmod +x gradlew
