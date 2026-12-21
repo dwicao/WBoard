@@ -38,7 +38,7 @@ fn java_string<'local>(env: &mut JNIEnv<'local>, value: &str) -> JString<'local>
         Ok(s) => s,
         Err(_) => match env.new_string("") {
             Ok(s) => s,
-            Err(_) => JString::from(sys::null_mut()),
+            Err(_) => JString::from(std::ptr::null_mut()),
         },
     }
 }
@@ -77,7 +77,7 @@ fn short_array(env: &mut JNIEnv, array: &JShortArray) -> Vec<i16> {
 fn int_array_result<'local>(env: &mut JNIEnv<'local>, values: &[i32]) -> JIntArray<'local> {
     let array = match env.new_int_array(values.len() as i32) {
         Ok(array) => array,
-        Err(_) => return JIntArray::from(sys::null_mut()),
+        Err(_) => return JIntArray::from(std::ptr::null_mut()),
     };
     if !values.is_empty() {
         let _ = env.set_int_array_region(&array, 0, values);
@@ -88,7 +88,7 @@ fn int_array_result<'local>(env: &mut JNIEnv<'local>, values: &[i32]) -> JIntArr
 fn float_array_result<'local>(env: &mut JNIEnv<'local>, values: &[f32]) -> JFloatArray<'local> {
     let array = match env.new_float_array(values.len() as i32) {
         Ok(array) => array,
-        Err(_) => return JFloatArray::from(sys::null_mut()),
+        Err(_) => return JFloatArray::from(std::ptr::null_mut()),
     };
     if !values.is_empty() {
         let _ = env.set_float_array_region(&array, 0, values);
