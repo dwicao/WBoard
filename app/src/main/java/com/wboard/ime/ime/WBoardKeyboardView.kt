@@ -47,7 +47,8 @@ class WBoardKeyboardView @JvmOverloads constructor(
 
     private data class KeyBox(
         val spec: KeySpec,
-        val rect: RectF
+        val rect: RectF,
+        val rowIndex: Int = 0
     )
 
     var listener: Listener? = null
@@ -289,7 +290,7 @@ class WBoardKeyboardView @JvmOverloads constructor(
             var cursorX = rowLeft
             for (spec in row) {
                 val kw = rowAvailW * (spec.weight / totalWeight)
-                keyBoxes.add(KeyBox(spec, RectF(cursorX, top, cursorX + kw, bottom)))
+                keyBoxes.add(KeyBox(spec, RectF(cursorX, top, cursorX + kw, bottom), rIndex))
                 cursorX += kw + keyGap
             }
         }
@@ -403,12 +404,28 @@ class WBoardKeyboardView @JvmOverloads constructor(
         }
     }
 
+    /**
+     * Vertical placement for key popups (preview balloon and long-press
+     * strip). The popup floats above the key with a generous gap so
+     * the pressing fingertip — which extends above the contact point —
+     * does not cover the glyph. On the top row (qwertyuiop / number
+     * row) there is no room above and a clamped balloon would sit
+     * exactly behind the fingertip, so the popup flips below the key
+     * (over the next row) instead.
+     */
+    private fun popupTopFor(box: KeyBox, popupHeight: Float): Float {
+        if (box.rowIndex == 0) {
+            return box.rect.bottom + 8f * density
+        }
+        val gapAbove = 10f * density + box.rect.height() * 0.35f
+        return (box.rect.top - gapAbove - popupHeight).coerceAtLeast(2f * density)
+    }
+
     private fun drawKeyPreviewPopup(canvas: Canvas, box: KeyBox) {
         val popupH = box.rect.height() * 1.05f
         val popupW = (box.rect.width() * 1.28f).coerceAtLeast(38f * density)
         val cx = box.rect.centerX().coerceIn(popupW / 2f + 4f * density, width - popupW / 2f - 4f * density)
-        val bottom = box.rect.top - 4f * density
-        val top = (bottom - popupH).coerceAtLeast(2f * density)
+        val top = popupTopFor(box, popupH)
         tempRect.set(cx - popupW / 2f, top, cx + popupW / 2f, top + popupH)
 
         popupPaint.color = theme.popupBg
@@ -434,8 +451,7 @@ class WBoardKeyboardView @JvmOverloads constructor(
         val totalW = optW * options.size
         val startX = (box.rect.centerX() - totalW / 2f)
             .coerceIn(6f * density, (width - totalW - 6f * density).coerceAtLeast(6f * density))
-        val bottom = box.rect.top - 4f * density
-        val top = (bottom - optH).coerceAtLeast(2f * density)
+        val top = popupTopFor(box, optH)
 
         val rects = ArrayList<RectF>(options.size)
         for (i in options.indices) {

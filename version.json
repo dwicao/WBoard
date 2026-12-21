@@ -1,11 +1,12 @@
 {
-  "version": "1.2.0",
-  "versionCode": 12,
-  "apkUrl": "https://github.com/dwicao/WBoard/releases/download/v1.2.0/WBoard-v1.2.0-release.apk",
+  "version": "1.2.1",
+  "versionCode": 13,
+  "apkUrl": "https://github.com/dwicao/WBoard/releases/download/v1.2.1/WBoard-v1.2.1-release.apk",
   "sizeBytes": 0,
   "sha256": "",
   "releasedAt": "2026-12-21",
   "notes": [
+    "Perbaikan popup keypress: balloon huruf kini melayang lebih tinggi di atas tombol sehingga tidak tertutup ujung jari; khusus baris teratas (qwertyuiop / baris angka) balloon tampil di bawah tombol karena tidak ada ruang di atasnya. Popup long-press mengikuti penempatan yang sama",
     "Audit menyeluruh v1.2.0: tombol 'Hapus kata yang dipelajari' kini benar-benar menghapus — engine di memori dibangun ulang seketika (kata yang dibersihkan berhenti muncul sebagai saran), toggle belajar kata langsung memuat/melepas leksikon tanpa restart IME",
     "Fallback anti-crash: jika lib Rust gagal dimuat, keyboard tetap tampil dengan tema & layout bawaan Kotlin — tidak crash-loop lagi. CONSTANTS privacy diperbaiki (TYPE_MASK_FLAGS) dan diverifikasi terhadap dokumentasi Android",
     "Fitur baru: halaman emoji (tombol 😀 di halaman simbol), strip saran berhalaman (› untuk kandidat berikutnya), clipboard bisa disematkan (📌) dan panel tetap terbuka setelah tempel, suara tombol, intensitas getar, mode satu tangan, tinggi keyboard per-aplikasi (seret tepi atas strip), dan dukungan TalkBack penuh",
