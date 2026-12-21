@@ -1492,8 +1492,8 @@ mod tests {
     fn personal_pair_learning_predicts_user_phrasing_and_wipe_removes_it() {
         let mut mini = IndonesianPredictionEngine::new();
         mini.load_from_texts(
-            "saya\\t9000\\nmau\\t9000\\ndatang\\t9500\\npergi\\t8000\\npesta\\t9500\\n",
-            Some("mau\\tdatang\\t950\\n"),
+            "saya\t9000\nmau\t9000\ndatang\t9500\npergi\t8000\npesta\t9500\n",
+            Some("mau\tdatang\t950\n"),
             Some(""),
         );
         // Base bigram wins before any personal learning.
@@ -1537,7 +1537,7 @@ mod tests {
     fn unigram_backoff_tier_covers_unknown_context() {
         let mut mini = IndonesianPredictionEngine::new();
         mini.load_from_texts(
-            "kuda\\t9999\\nsapi\\t9000\\nzebra\\t8000\\n",
+            "kuda\t9999\nsapi\t9000\nzebra\t8000\n",
             Some(""),
             Some(""),
         );
