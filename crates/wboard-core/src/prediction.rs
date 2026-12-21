@@ -120,6 +120,9 @@ impl TrieNode {
     }
 }
 
+type FollowerMap = Arc<HashMap<String, i32>>;
+type FollowerCacheEntry = (String, String, FollowerMap);
+
 #[derive(Default)]
 pub struct IndonesianPredictionEngine {
     nodes: Vec<TrieNode>,
@@ -142,7 +145,7 @@ pub struct IndonesianPredictionEngine {
     /// words stay constant across all keystrokes of the current word,
     /// so recomputing the merge per keystroke was pure waste.
     /// Invalidated whenever personal pairs change or data reloads.
-    follower_cache: RefCell<Option<(String, String, Arc<HashMap<String, i32>>)>>,
+    follower_cache: RefCell<Option<FollowerCacheEntry>>,
     is_loaded: bool,
 }
 
@@ -769,7 +772,7 @@ impl IndonesianPredictionEngine {
         &self,
         previous_word: Option<&str>,
         previous_previous_word: Option<&str>,
-    ) -> Arc<HashMap<String, i32>> {
+    ) -> FollowerMap {
         let key_prev = previous_word
             .map(|w| w.trim().to_lowercase())
             .unwrap_or_default();
