@@ -7,8 +7,10 @@
 //! - QWERTY-proximity weighted Damerau-Levenshtein typo correction
 //! - optional learned-word boosting
 
+use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap, HashSet};
+use std::sync::Arc;
 
 const BASE_USER_FREQ: i32 = 650;
 const FUZZY_MIN_FREQ: i32 = 220;
@@ -136,6 +138,11 @@ pub struct IndonesianPredictionEngine {
     /// Most frequent lexicon words, ranked at load; backs next-word
     /// suggestions for contexts that have no bigram followers at all.
     top_words: Vec<String>,
+    /// Last computed follower map keyed by (prev, prev2): the previous
+    /// words stay constant across all keystrokes of the current word,
+    /// so recomputing the merge per keystroke was pure waste.
+    /// Invalidated whenever personal pairs change or data reloads.
+    follower_cache: RefCell<Option<(String, String, Arc<HashMap<String, i32>>)>>,
     is_loaded: bool,
 }
 
@@ -348,7 +355,10 @@ impl IndonesianPredictionEngine {
         }
         followers.sort_by(|a, b| b.freq.cmp(&a.freq));
         followers.truncate(MAX_USER_BIGRAM_FOLLOWERS);
-        if self.user_bigrams.len() > MAX_USER_BIGRAM_CONTEXTS {
+        *self.follower_cache.borrow_mut() = None;
+        // Amortized prune: only rebuild the keep-set once the cache is
+        // meaningfully over capacity, not on every record past it.
+        if self.user_bigrams.len() > MAX_USER_BIGRAM_CONTEXTS + 64 {
             let mut contexts: Vec<(String, i32)> = self
                 .user_bigrams
                 .iter()
@@ -367,6 +377,7 @@ impl IndonesianPredictionEngine {
     /// Replaces all personal pairs (e.g. loaded from the on-device store).
     pub fn set_user_word_pairs(&mut self, pairs: &[(String, String, i32)]) {
         self.user_bigrams.clear();
+        *self.follower_cache.borrow_mut() = None;
         for (raw_prev, raw_word, count) in pairs {
             let prev = raw_prev.trim().to_lowercase();
             let word = raw_word.trim().to_lowercase();
@@ -392,6 +403,7 @@ impl IndonesianPredictionEngine {
         let learned: Vec<String> = self.user_words.keys().cloned().collect();
         self.user_words.clear();
         self.user_bigrams.clear();
+        *self.follower_cache.borrow_mut() = None;
         for word in &learned {
             self.restore_base_freq(word);
         }
@@ -534,37 +546,28 @@ impl IndonesianPredictionEngine {
 
         // 2. Best-First Top-K prefix completions from Trie
         let exact_known = self.lexicon.contains_key(&lower) || self.user_words.contains_key(&lower);
-        let mut prefix_candidates = self.collect_prefix_best_first(&lower, 48);
-        // Stable sort: exact match first, then effective freq + bigram boost.
-        prefix_candidates.sort_by(|a, b| {
-            let a_exact = a.word == lower;
-            let b_exact = b.word == lower;
-            b_exact
-                .cmp(&a_exact)
-                .then_with(|| {
-                    let fa = self.effective_freq(&a.word, a.freq).saturating_add(
-                        follower_freq
-                            .get(&a.word)
-                            .copied()
-                            .unwrap_or(0)
-                            .saturating_mul(BIGRAM_BOOST_MULTIPLIER),
-                    );
-                    let fb = self.effective_freq(&b.word, b.freq).saturating_add(
-                        follower_freq
-                            .get(&b.word)
-                            .copied()
-                            .unwrap_or(0)
-                            .saturating_mul(BIGRAM_BOOST_MULTIPLIER),
-                    );
-                    fb.cmp(&fa)
-                })
-                .then_with(|| match a.word.cmp(&b.word) {
-                    Ordering::Equal => Ordering::Equal,
-                    // Kotlin's sortedWith is stable over heap order; ties are
-                    // already arbitrary there, so no extra rule is needed.
-                    _ => Ordering::Equal,
-                })
-        });
+        let prefix_candidates = self.collect_prefix_best_first(&lower, 48);
+        // Stable sort: exact match first, then effective freq + bigram
+        // boost. Scores are precomputed once per candidate — the old
+        // comparator re-looked-up user_words on every comparison.
+        // Ties keep heap order, matching the old arbitrary-tie behavior.
+        let mut decorated: Vec<(bool, i32, WordEntry)> = prefix_candidates
+            .into_iter()
+            .map(|entry| {
+                let exact = entry.word == lower;
+                let score = self.effective_freq(&entry.word, entry.freq).saturating_add(
+                    follower_freq
+                        .get(&entry.word)
+                        .copied()
+                        .unwrap_or(0)
+                        .saturating_mul(BIGRAM_BOOST_MULTIPLIER),
+                );
+                (exact, score, entry)
+            })
+            .collect();
+        decorated.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+        let prefix_candidates: Vec<WordEntry> =
+            decorated.into_iter().map(|(_, _, e)| e).collect();
 
         for entry in &prefix_candidates {
             if suggestions.len() >= max_results {
@@ -694,10 +697,9 @@ impl IndonesianPredictionEngine {
         let mut result: Vec<Suggestion> = Vec::with_capacity(max_results);
         let mut seen: HashSet<String> = HashSet::new();
 
-        let mut followers: Vec<(String, i32)> = self
-            .follower_freq_for(previous_word, previous_previous_word)
-            .into_iter()
-            .collect();
+        let follower_map = self.follower_freq_for(previous_word, previous_previous_word);
+        let mut followers: Vec<(&String, i32)> =
+            follower_map.iter().map(|(w, f)| (w, *f)).collect();
         followers.sort_by(|a, b| b.1.cmp(&a.1));
         for (word, _) in followers {
             if result.len() >= max_results {
@@ -705,7 +707,7 @@ impl IndonesianPredictionEngine {
             }
             if seen.insert(word.clone()) {
                 result.push(Suggestion {
-                    text: word,
+                    text: word.clone(),
                     is_correction: false,
                     is_verbatim: false,
                 });
@@ -761,10 +763,37 @@ impl IndonesianPredictionEngine {
         }
     }
 
+    /// Cached follower map for a (previous, previous_previous) context.
+    /// The context is constant across keystrokes of one word, so the
+    /// merge only reruns when the context changes or personal pairs do.
+    fn follower_freq_for(
+        &self,
+        previous_word: Option<&str>,
+        previous_previous_word: Option<&str>,
+    ) -> Arc<HashMap<String, i32>> {
+        let key_prev = previous_word
+            .map(|w| w.trim().to_lowercase())
+            .unwrap_or_default();
+        let key_prev2 = previous_previous_word
+            .map(|w| w.trim().to_lowercase())
+            .unwrap_or_default();
+        {
+            let cache = self.follower_cache.borrow();
+            if let Some((k1, k2, cached)) = cache.as_ref() {
+                if *k1 == key_prev && *k2 == key_prev2 {
+                    return Arc::clone(cached);
+                }
+            }
+        }
+        let computed = Arc::new(self.compute_follower_freq(previous_word, previous_previous_word));
+        *self.follower_cache.borrow_mut() = Some((key_prev, key_prev2, Arc::clone(&computed)));
+        computed
+    }
+
     /// Bigram followers for `previous_word`, merging every normalized form
     /// of it: the word itself, its shorthand expansion, and its
     /// clitic-stem when that stem has bigrams. Frequencies merge by max.
-    fn follower_freq_for(
+    fn compute_follower_freq(
         &self,
         previous_word: Option<&str>,
         previous_previous_word: Option<&str>,
@@ -863,6 +892,7 @@ impl IndonesianPredictionEngine {
         self.shorthands.clear();
         self.user_bigrams.clear();
         self.top_words.clear();
+        *self.follower_cache.borrow_mut() = None;
     }
 
     fn insert_word(&mut self, word: &str, freq: i32, index_for_fuzzy: bool) {
@@ -976,16 +1006,12 @@ impl IndonesianPredictionEngine {
                     word: w.clone(),
                     freq: self.effective_freq(w, node.freq),
                 };
-                out.push(entry);
-                match out.len().cmp(&limit) {
-                    Ordering::Greater => {
-                        out.sort_by(|a, b| b.freq.cmp(&a.freq));
-                        out.pop();
-                    }
-                    Ordering::Equal => {
-                        out.sort_by(|a, b| b.freq.cmp(&a.freq));
-                    }
-                    Ordering::Less => {}
+                // Keep `out` sorted descending by insertion instead of
+                // re-sorting the whole vec after every emission.
+                let pos = out.partition_point(|e| e.freq > entry.freq);
+                out.insert(pos, entry);
+                if out.len() > limit {
+                    out.pop();
                 }
             }
             for &(_, child_idx) in &self.nodes[cur.node].children {
@@ -1005,8 +1031,10 @@ impl IndonesianPredictionEngine {
         if limit == 0 {
             return Vec::new();
         }
-        let chars: Vec<char> = lower.chars().collect();
-        let len = chars.len();
+        // Byte offsets per char: stem/tail are &str slices of the input,
+        // so map lookups need no per-split String allocations.
+        let char_indices: Vec<(usize, char)> = lower.char_indices().collect();
+        let len = char_indices.len();
         let mut out: Vec<String> = Vec::with_capacity(limit);
         let max_suffix_len = 3usize;
         let min_stem_len = 3usize;
@@ -1019,11 +1047,12 @@ impl IndonesianPredictionEngine {
             if split < start_split {
                 break;
             }
-            let stem: String = chars[..split].iter().collect();
-            if self.lexicon.contains_key(&stem) || self.user_words.contains_key(&stem) {
-                let tail: String = chars[split..].iter().collect();
+            let stem_end = char_indices[split].0;
+            let stem = &lower[..stem_end];
+            if self.lexicon.contains_key(stem) || self.user_words.contains_key(stem) {
+                let tail = &lower[stem_end..];
                 for clitic in INDONESIAN_CLITICS {
-                    if clitic.starts_with(&tail) {
+                    if clitic.starts_with(tail) {
                         out.push(format!("{stem}{clitic}"));
                         if out.len() >= limit {
                             return out;
@@ -1064,25 +1093,29 @@ impl IndonesianPredictionEngine {
             (len - 1).max(2)
         };
         let max_target_len = if len >= 6 { len + 2 } else { len + 1 };
+        // Reused across candidates: collecting a fresh Vec<char> per
+        // bucket entry was thousands of allocations per fuzzy lookup.
+        let mut word_buf: Vec<char> = Vec::with_capacity(24);
         for target_len in min_target_len..=max_target_len {
             let Some(bucket) = self.words_by_length.get(&target_len) else {
                 continue;
             };
             for entry in bucket {
-                let word_chars: Vec<char> = entry.word.chars().collect();
-                if (word_chars.len() as i32 - len as i32).abs() > 2 {
+                word_buf.clear();
+                word_buf.extend(entry.word.chars());
+                if (word_buf.len() as i32 - len as i32).abs() > 2 {
                     continue;
                 }
                 if len >= 3
-                    && word_chars.len() >= 2
-                    && word_chars[0] != query_chars[0]
-                    && word_chars[1] != query_chars[1]
-                    && word_chars[0] != query_chars[1]
+                    && word_buf.len() >= 2
+                    && word_buf[0] != query_chars[0]
+                    && word_buf[1] != query_chars[1]
+                    && word_buf[0] != query_chars[1]
                 {
                     continue;
                 }
                 let dist =
-                    weighted_damerau_levenshtein(&query_chars, &word_chars, max_weighted_dist);
+                    weighted_damerau_levenshtein(&query_chars, &word_buf, max_weighted_dist);
                 if dist <= max_weighted_dist {
                     let boosted_freq = self.effective_freq(&entry.word, entry.freq).saturating_add(
                         follower_freq
@@ -1106,15 +1139,17 @@ impl IndonesianPredictionEngine {
 pub fn weighted_damerau_levenshtein(a: &[char], b: &[char], limit: f64) -> f64 {
     let n = a.len();
     let m = b.len();
-    let mut dp = vec![vec![0.0f64; m + 1]; n + 1];
-    for (i, row) in dp.iter_mut().enumerate() {
-        row[0] = i as f64;
-    }
-    for (j, value) in dp[0].iter_mut().enumerate() {
-        *value = j as f64;
-    }
+    // Rolling rows: this is optimal-string-alignment distance, whose
+    // recurrence only reaches two rows back (transposition reads
+    // dp[i-2][j-2]). Same values and same early exit as the previous
+    // full-matrix version, with three flat buffers rotated in place
+    // instead of n+1 row allocations per call.
+    let mut prev2: Vec<f64> = vec![0.0; m + 1];
+    let mut prev: Vec<f64> = (0..=m).map(|j| j as f64).collect();
+    let mut curr: Vec<f64> = vec![0.0; m + 1];
 
     for i in 1..=n {
+        curr[0] = i as f64;
         let mut row_min = f64::MAX;
         for j in 1..=m {
             let sub_cost = if a[i - 1] == b[j - 1] {
@@ -1124,13 +1159,13 @@ pub fn weighted_damerau_levenshtein(a: &[char], b: &[char], limit: f64) -> f64 {
             } else {
                 1.0
             };
-            let mut best = (dp[i - 1][j] + 1.0)
-                .min(dp[i][j - 1] + 1.0)
-                .min(dp[i - 1][j - 1] + sub_cost);
+            let mut best = (prev[j] + 1.0)
+                .min(curr[j - 1] + 1.0)
+                .min(prev[j - 1] + sub_cost);
             if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
-                best = best.min(dp[i - 2][j - 2] + 0.55);
+                best = best.min(prev2[j - 2] + 0.55);
             }
-            dp[i][j] = best;
+            curr[j] = best;
             if best < row_min {
                 row_min = best;
             }
@@ -1138,8 +1173,10 @@ pub fn weighted_damerau_levenshtein(a: &[char], b: &[char], limit: f64) -> f64 {
         if row_min > limit + 1.0 {
             return limit + 1.0;
         }
+        std::mem::swap(&mut prev2, &mut prev);
+        std::mem::swap(&mut prev, &mut curr);
     }
-    dp[n][m]
+    prev[m]
 }
 
 pub fn apply_case(candidate: &str, typed: &str) -> String {

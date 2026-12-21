@@ -476,16 +476,20 @@ pub extern "system" fn Java_com_wboard_ime_bridge_WBoardRust_nativePredictionSug
                 bool_from(enable_shorthand),
                 bool_from(enable_autocorrect),
             );
-            let mut parts: Vec<String> = vec![
-                result.auto_commit_candidate.unwrap_or_default(),
-                result.suggestions.len().to_string(),
-            ];
+            // Single pre-sized String instead of Vec<String> clones + join.
+            let mut packed = String::with_capacity(64 + result.suggestions.len() * 24);
+            packed.push_str(result.auto_commit_candidate.as_deref().unwrap_or_default());
+            packed.push(SEP);
+            packed.push_str(&result.suggestions.len().to_string());
             for suggestion in &result.suggestions {
-                parts.push(suggestion.text.clone());
-                parts.push((suggestion.is_correction as i32).to_string());
-                parts.push((suggestion.is_verbatim as i32).to_string());
+                packed.push(SEP);
+                packed.push_str(&suggestion.text);
+                packed.push(SEP);
+                packed.push_str(if suggestion.is_correction { "1" } else { "0" });
+                packed.push(SEP);
+                packed.push_str(if suggestion.is_verbatim { "1" } else { "0" });
             }
-            parts.join(&SEP.to_string())
+            packed
         }
         None => String::new(),
     });
