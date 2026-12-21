@@ -83,6 +83,87 @@ impl HeightPresetKey {
     }
 }
 
+/// Haptic strength for key presses, on top of the on/off toggle the
+/// shell stores separately.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(i32)]
+pub enum HapticIntensityKey {
+    Light = 0,
+    Medium = 1,
+    Strong = 2,
+}
+
+impl HapticIntensityKey {
+    pub const fn key(self) -> &'static str {
+        match self {
+            HapticIntensityKey::Light => "light",
+            HapticIntensityKey::Medium => "medium",
+            HapticIntensityKey::Strong => "strong",
+        }
+    }
+
+    /// Vibration duration in milliseconds the shell applies on API 26+;
+    /// older devices fall back to a fixed key-press haptic constant.
+    pub const fn duration_ms(self) -> i32 {
+        match self {
+            HapticIntensityKey::Light => 10,
+            HapticIntensityKey::Medium => 22,
+            HapticIntensityKey::Strong => 38,
+        }
+    }
+
+    pub fn from_key(key: &str) -> HapticIntensityKey {
+        match key {
+            "light" => HapticIntensityKey::Light,
+            "strong" => HapticIntensityKey::Strong,
+            _ => HapticIntensityKey::Medium,
+        }
+    }
+
+    pub fn from_ordinal(value: i32) -> HapticIntensityKey {
+        match value {
+            0 => HapticIntensityKey::Light,
+            2 => HapticIntensityKey::Strong,
+            _ => HapticIntensityKey::Medium,
+        }
+    }
+}
+
+/// One-handed mode: which side the keyboard hugs (off = full width).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(i32)]
+pub enum OneHandedModeKey {
+    Off = 0,
+    Left = 1,
+    Right = 2,
+}
+
+impl OneHandedModeKey {
+    pub const fn key(self) -> &'static str {
+        match self {
+            OneHandedModeKey::Off => "off",
+            OneHandedModeKey::Left => "left",
+            OneHandedModeKey::Right => "right",
+        }
+    }
+
+    pub fn from_key(key: &str) -> OneHandedModeKey {
+        match key {
+            "left" => OneHandedModeKey::Left,
+            "right" => OneHandedModeKey::Right,
+            _ => OneHandedModeKey::Off,
+        }
+    }
+
+    pub fn from_ordinal(value: i32) -> OneHandedModeKey {
+        match value {
+            1 => OneHandedModeKey::Left,
+            2 => OneHandedModeKey::Right,
+            _ => OneHandedModeKey::Off,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -114,5 +195,42 @@ mod tests {
         assert_eq!(HeightPresetKey::from_ordinal(0), HeightPresetKey::Compact);
         assert_eq!(HeightPresetKey::from_ordinal(2), HeightPresetKey::Tall);
         assert_eq!(HeightPresetKey::from_ordinal(7), HeightPresetKey::Normal);
+    }
+
+    #[test]
+    fn haptic_intensity_round_trips_and_falls_back_to_medium() {
+        for mode in [
+            HapticIntensityKey::Light,
+            HapticIntensityKey::Medium,
+            HapticIntensityKey::Strong,
+        ] {
+            assert_eq!(HapticIntensityKey::from_key(mode.key()), mode);
+            assert_eq!(HapticIntensityKey::from_ordinal(mode as i32), mode);
+        }
+        assert_eq!(HapticIntensityKey::from_key(""), HapticIntensityKey::Medium);
+        assert_eq!(
+            HapticIntensityKey::from_key("bogus"),
+            HapticIntensityKey::Medium
+        );
+        assert_eq!(HapticIntensityKey::from_ordinal(99), HapticIntensityKey::Medium);
+        let light = HapticIntensityKey::Light.duration_ms();
+        let medium = HapticIntensityKey::Medium.duration_ms();
+        let strong = HapticIntensityKey::Strong.duration_ms();
+        assert!(light < medium && medium < strong);
+    }
+
+    #[test]
+    fn one_handed_mode_round_trips_and_falls_back_to_off() {
+        for mode in [
+            OneHandedModeKey::Off,
+            OneHandedModeKey::Left,
+            OneHandedModeKey::Right,
+        ] {
+            assert_eq!(OneHandedModeKey::from_key(mode.key()), mode);
+            assert_eq!(OneHandedModeKey::from_ordinal(mode as i32), mode);
+        }
+        assert_eq!(OneHandedModeKey::from_key(""), OneHandedModeKey::Off);
+        assert_eq!(OneHandedModeKey::from_key("bogus"), OneHandedModeKey::Off);
+        assert_eq!(OneHandedModeKey::from_ordinal(99), OneHandedModeKey::Off);
     }
 }

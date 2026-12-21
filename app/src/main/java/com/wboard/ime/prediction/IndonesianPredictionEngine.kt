@@ -22,10 +22,18 @@ class IndonesianPredictionEngine : AutoCloseable {
         val autoCommitCandidate: String?
     )
 
-    private val handle: Long = WBoardRust.nativePredictionCreate()
+    // 0 when the Rust library is unavailable: every entry point below
+    // already no-ops on a zero handle, so the IME keeps working (just
+    // without predictions) instead of dying on UnsatisfiedLinkError.
+    private val handle: Long = if (WBoardRust.available) {
+        runCatching { WBoardRust.nativePredictionCreate() }.getOrDefault(0L)
+    } else {
+        0L
+    }
 
     val isLoaded: Boolean
-        get() = handle != 0L && WBoardRust.nativePredictionIsLoaded(handle)
+        get() = handle != 0L &&
+            runCatching { WBoardRust.nativePredictionIsLoaded(handle) }.getOrDefault(false)
 
     fun loadFromStreams(
         unigramStream: InputStream,
@@ -38,25 +46,27 @@ class IndonesianPredictionEngine : AutoCloseable {
         val shorthands = shorthandStream?.readBytes() ?: ByteArray(0)
         val trigrams = trigramStream?.readBytes() ?: ByteArray(0)
         if (handle != 0L) {
-            WBoardRust.nativePredictionLoad(handle, unigrams, bigrams, shorthands, trigrams)
+            runCatching {
+                WBoardRust.nativePredictionLoad(handle, unigrams, bigrams, shorthands, trigrams)
+            }
         }
     }
 
     fun setUserWords(words: Map<String, Int>) {
         if (handle == 0L) return
         val tsv = words.entries.joinToString("\n") { "${it.key}\t${it.value}" }
-        WBoardRust.nativePredictionSetUserWords(handle, tsv)
+        runCatching { WBoardRust.nativePredictionSetUserWords(handle, tsv) }
     }
 
     fun recordUserWord(word: String) {
         if (handle != 0L) {
-            WBoardRust.nativePredictionRecordWord(handle, word)
+            runCatching { WBoardRust.nativePredictionRecordWord(handle, word) }
         }
     }
 
     fun clearUserWords() {
         if (handle != 0L) {
-            WBoardRust.nativePredictionClearUserWords(handle)
+            runCatching { WBoardRust.nativePredictionClearUserWords(handle) }
         }
     }
 
@@ -71,17 +81,20 @@ class IndonesianPredictionEngine : AutoCloseable {
         if (handle == 0L || maxResults <= 0) {
             return PredictionResult(emptyList(), null)
         }
-        val packed = WBoardRust.nativePredictionSuggest(
-            handle,
-            composing,
-            previousWord ?: "",
-            previousPreviousWord ?: "",
-            maxResults,
-            enableShorthand,
-            enableAutocorrect
-        )
+        val packed = runCatching {
+            WBoardRust.nativePredictionSuggest(
+                handle,
+                composing,
+                previousWord ?: "",
+                previousPreviousWord ?: "",
+                maxResults,
+                enableShorthand,
+                enableAutocorrect
+            )
+        }.getOrDefault("")
         if (packed.isEmpty()) return PredictionResult(emptyList(), null)
         val fields = packed.split(WBoardRust.SEP)
+        if (fields.size < 2) return PredictionResult(emptyList(), null)
         val autoCommit = fields[0].takeIf { it.isNotEmpty() }
         val count = fields[1].toIntOrNull() ?: 0
         val suggestions = ArrayList<Suggestion>(count)
@@ -103,7 +116,7 @@ class IndonesianPredictionEngine : AutoCloseable {
 
     override fun close() {
         if (handle != 0L) {
-            WBoardRust.nativePredictionFree(handle)
+            runCatching { WBoardRust.nativePredictionFree(handle) }
         }
     }
 }

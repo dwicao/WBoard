@@ -7,11 +7,8 @@ import android.os.Handler
 import android.os.Looper
 import androidx.core.content.FileProvider
 import com.wboard.ime.bridge.WBoardRust
+import com.wboard.ime.download.VerifiedDownloader
 import java.io.File
-import java.io.InputStream
-import java.net.HttpURLConnection
-import java.net.URL
-import java.security.MessageDigest
 import java.util.concurrent.Executors
 
 /**
@@ -24,12 +21,19 @@ object Updater {
         "https://github.com/dwicao/WBoard/releases/latest/download/version.json"
     const val FALLBACK_MANIFEST_URL =
         "https://raw.githubusercontent.com/dwicao/WBoard/main/version.json"
-    private const val ALLOWED_APK_PREFIX =
-        "https://github.com/dwicao/WBoard/releases/download/"
-
     // URL allow-list and manifest parsing rules live in the Rust core
     // (`updater.rs`); this object keeps only the Android download/install IO.
-    fun isSafeApkUrl(url: String): Boolean = WBoardRust.nativeIsSafeApkUrl(url)
+    // The prefix below is only the fallback used when the Rust library
+    // failed to load.
+    private const val FALLBACK_APK_PREFIX =
+        "https://github.com/dwicao/WBoard/releases/download/"
+
+    fun isSafeApkUrl(url: String): Boolean {
+        if (!WBoardRust.available) {
+            return url.startsWith(FALLBACK_APK_PREFIX) && url.endsWith(".apk")
+        }
+        return runCatching { WBoardRust.nativeIsSafeApkUrl(url) }.getOrDefault(false)
+    }
 
     data class Info(
         val version: String,
@@ -47,7 +51,10 @@ object Updater {
     private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
 
     fun parseManifest(rawJson: String): Info {
-        val packed = WBoardRust.nativeParseManifest(rawJson)
+        if (!WBoardRust.available) {
+            throw IllegalArgumentException("Update core unavailable")
+        }
+        val packed = runCatching { WBoardRust.nativeParseManifest(rawJson) }.getOrDefault("")
         if (packed.isEmpty()) {
             throw IllegalArgumentException("Invalid update manifest")
         }
@@ -95,7 +102,7 @@ object Updater {
                 }
                 val part = File(dir, "${target.name}.part").apply { delete() }
                 var total = info.sizeBytes
-                stream(info.apkUrl) { input, contentLength ->
+                VerifiedDownloader.stream(info.apkUrl, "WBoard-updater") { input, contentLength ->
                     if (contentLength > 0) total = contentLength
                     var done = 0L
                     var lastReport = 0L
@@ -120,7 +127,9 @@ object Updater {
                     part.delete()
                     throw IllegalStateException("Download incomplete (${part.length()} / $total bytes)")
                 }
-                if (info.sha256.isNotBlank() && !sha256Matches(part, info.sha256)) {
+                if (info.sha256.isNotBlank() &&
+                    !VerifiedDownloader.sha256Matches(part, info.sha256)
+                ) {
                     part.delete()
                     throw IllegalStateException("SHA-256 verification failed")
                 }
@@ -154,55 +163,16 @@ object Updater {
     private fun isValidCachedApk(file: File, info: Info): Boolean {
         if (!file.isFile || file.length() == 0L) return false
         if (info.sizeBytes > 0 && file.length() != info.sizeBytes) return false
-        if (info.sha256.isNotBlank() && !sha256Matches(file, info.sha256)) return false
+        if (info.sha256.isNotBlank() &&
+            !VerifiedDownloader.sha256Matches(file, info.sha256)
+        ) {
+            return false
+        }
         return true
     }
 
-    private fun sha256Matches(file: File, expectedHex: String): Boolean {
-        val digest = MessageDigest.getInstance("SHA-256")
-        file.inputStream().use { input ->
-            val buf = ByteArray(32 * 1024)
-            while (true) {
-                val read = input.read(buf)
-                if (read <= 0) break
-                digest.update(buf, 0, read)
-            }
-        }
-        val actual = digest.digest().joinToString("") { "%02x".format(it) }
-        return actual.equals(expectedHex.trim(), ignoreCase = true)
-    }
-
     private fun getString(url: String): String =
-        stream(url) { input, _ -> input.readBytes().toString(Charsets.UTF_8) }
-
-    private fun <T> stream(url: String, read: (InputStream, Long) -> T): T {
-        var address = url
-        repeat(6) {
-            val conn = (URL(address).openConnection() as HttpURLConnection).apply {
-                instanceFollowRedirects = true
-                connectTimeout = 15_000
-                readTimeout = 20_000
-                requestMethod = "GET"
-                setRequestProperty("User-Agent", "WBoard-updater")
-            }
-            val code = conn.responseCode
-            if (code in 300..399) {
-                val next = conn.getHeaderField("Location")
-                conn.disconnect()
-                if (next.isNullOrBlank()) throw IllegalStateException("Redirect with empty Location")
-                address = if (next.startsWith("http")) next else URL(URL(address), next).toString()
-            } else {
-                try {
-                    if (code !in 200..299) {
-                        throw IllegalStateException("HTTP $code")
-                    }
-                    val len = conn.contentLengthLong
-                    return conn.inputStream.use { input -> read(input, len) }
-                } finally {
-                    conn.disconnect()
-                }
-            }
+        VerifiedDownloader.stream(url, "WBoard-updater") { input, _ ->
+            input.readBytes().toString(Charsets.UTF_8)
         }
-        throw IllegalStateException("Too many redirects")
-    }
 }

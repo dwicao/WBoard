@@ -1,6 +1,7 @@
 package com.wboard.ime.clipboard
 
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.text.TextUtils
@@ -27,6 +28,7 @@ class ClipboardPanelView @JvmOverloads constructor(
     interface Listener {
         fun onClipSelected(text: String)
         fun onClipDelete(text: String)
+        fun onClipPinToggle(text: String)
         fun onClipboardClearAll()
         fun onClipboardClose()
     }
@@ -35,9 +37,10 @@ class ClipboardPanelView @JvmOverloads constructor(
 
     private var theme: KeyboardTheme = KeyboardTheme.LIGHT
     private var targetHeightPx: Int = 0
-    private var clips: List<String> = emptyList()
+    private var clips: List<ClipboardHistoryStore.Item> = emptyList()
 
-    private val density = resources.displayMetrics.density
+    private val density: Float
+        get() = resources.displayMetrics.density
     private val titleView: TextView
     private val clearButton: Button
     private val closeButton: Button
@@ -134,8 +137,14 @@ class ClipboardPanelView @JvmOverloads constructor(
         rebuildList()
     }
 
-    fun setClips(items: List<String>) {
+    fun setClips(items: List<ClipboardHistoryStore.Item>) {
         clips = items
+        rebuildList()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        // Rows are rebuilt with the live density on the next applyTheme.
         rebuildList()
     }
 
@@ -159,7 +168,8 @@ class ClipboardPanelView @JvmOverloads constructor(
         val itemPadV = (8 * density).toInt()
         val gap = (6 * density).toInt()
 
-        for (clip in clips) {
+        for (item in clips) {
+            val clip = item.text
             val row = LinearLayout(context).apply {
                 orientation = HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -168,10 +178,12 @@ class ClipboardPanelView @JvmOverloads constructor(
                 layoutParams = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
                     bottomMargin = gap
                 }
+                isImportantForAccessibility = android.view.View.IMPORTANT_YES
             }
 
             val text = TextView(context).apply {
                 this.text = clip.replace('\n', ' ')
+                contentDescription = clip.replace('\n', ' ')
                 maxLines = 2
                 ellipsize = TextUtils.TruncateAt.END
                 setTextColor(theme.textPrimary)
@@ -180,9 +192,22 @@ class ClipboardPanelView @JvmOverloads constructor(
                 setOnClickListener { listener?.onClipSelected(clip) }
             }
 
+            val pin = TextView(context).apply {
+                this.text = if (item.isPinned) "📌" else "📍"
+                gravity = Gravity.CENTER
+                contentDescription = context.getString(
+                    if (item.isPinned) R.string.a11y_clip_unpin else R.string.a11y_clip_pin
+                )
+                setTextColor(if (item.isPinned) theme.accentBg else theme.textSecondary)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                setPadding((8 * density).toInt(), (4 * density).toInt(), (6 * density).toInt(), (4 * density).toInt())
+                setOnClickListener { listener?.onClipPinToggle(clip) }
+            }
+
             val del = TextView(context).apply {
                 this.text = "✕"
                 gravity = Gravity.CENTER
+                contentDescription = context.getString(R.string.a11y_clip_delete)
                 setTextColor(theme.textSecondary)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                 setPadding((10 * density).toInt(), (4 * density).toInt(), (8 * density).toInt(), (4 * density).toInt())
@@ -191,6 +216,7 @@ class ClipboardPanelView @JvmOverloads constructor(
 
             row.setOnClickListener { listener?.onClipSelected(clip) }
             row.addView(text)
+            row.addView(pin)
             row.addView(del)
             listContainer.addView(row)
         }

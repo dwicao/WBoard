@@ -22,8 +22,19 @@ class WBoardPrefs(context: Context) {
         AMOLED("amoled", "AMOLED Black");
 
         companion object {
-            fun fromKey(key: String?): ThemeMode =
-                entries.getOrElse(WBoardRust.nativeThemeModeFromKey(key ?: "")) { AUTO }
+            fun fromKey(key: String?): ThemeMode {
+                if (!WBoardRust.available) {
+                    return when (key) {
+                        "light" -> LIGHT
+                        "dark" -> DARK
+                        "amoled" -> AMOLED
+                        else -> AUTO
+                    }
+                }
+                return runCatching {
+                    entries.getOrElse(WBoardRust.nativeThemeModeFromKey(key ?: "")) { AUTO }
+                }.getOrDefault(AUTO)
+            }
         }
     }
 
@@ -33,11 +44,83 @@ class WBoardPrefs(context: Context) {
         TALL("tall", "Tall");
 
         val scale: Float
-            get() = WBoardRust.nativeHeightScale(ordinal)
+            get() {
+                val fallback = when (ordinal) {
+                    0 -> 0.88f
+                    2 -> 1.14f
+                    else -> 1.0f
+                }
+                if (!WBoardRust.available) return fallback
+                return runCatching { WBoardRust.nativeHeightScale(ordinal) }.getOrDefault(fallback)
+            }
 
         companion object {
-            fun fromKey(key: String?): HeightPreset =
-                entries.getOrElse(WBoardRust.nativeHeightFromKey(key ?: "")) { NORMAL }
+            fun fromKey(key: String?): HeightPreset {
+                if (!WBoardRust.available) {
+                    return when (key) {
+                        "compact" -> COMPACT
+                        "tall" -> TALL
+                        else -> NORMAL
+                    }
+                }
+                return runCatching {
+                    entries.getOrElse(WBoardRust.nativeHeightFromKey(key ?: "")) { NORMAL }
+                }.getOrDefault(NORMAL)
+            }
+        }
+    }
+
+    enum class HapticIntensity(val key: String, val label: String) {
+        LIGHT("light", "Light"),
+        MEDIUM("medium", "Medium"),
+        STRONG("strong", "Strong");
+
+        val durationMs: Int
+            get() {
+                val fallback = when (this) {
+                    LIGHT -> 10
+                    MEDIUM -> 22
+                    STRONG -> 38
+                }
+                if (!WBoardRust.available) return fallback
+                return runCatching { WBoardRust.nativeHapticDurationMs(ordinal) }
+                    .getOrDefault(fallback)
+            }
+
+        companion object {
+            fun fromKey(key: String?): HapticIntensity {
+                if (!WBoardRust.available) {
+                    return when (key) {
+                        "light" -> LIGHT
+                        "strong" -> STRONG
+                        else -> MEDIUM
+                    }
+                }
+                return runCatching {
+                    entries.getOrElse(WBoardRust.nativeHapticFromKey(key ?: "")) { MEDIUM }
+                }.getOrDefault(MEDIUM)
+            }
+        }
+    }
+
+    enum class OneHandedMode(val key: String, val label: String) {
+        OFF("off", "Off"),
+        LEFT("left", "Left"),
+        RIGHT("right", "Right");
+
+        companion object {
+            fun fromKey(key: String?): OneHandedMode {
+                if (!WBoardRust.available) {
+                    return when (key) {
+                        "left" -> LEFT
+                        "right" -> RIGHT
+                        else -> OFF
+                    }
+                }
+                return runCatching {
+                    entries.getOrElse(WBoardRust.nativeOneHandedFromKey(key ?: "")) { OFF }
+                }.getOrDefault(OFF)
+            }
         }
     }
 
@@ -60,6 +143,62 @@ class WBoardPrefs(context: Context) {
     var hapticFeedbackEnabled: Boolean
         get() = prefs.getBoolean(KEY_HAPTICS, true)
         set(value) = prefs.edit().putBoolean(KEY_HAPTICS, value).apply()
+
+    var hapticIntensity: HapticIntensity
+        get() = HapticIntensity.fromKey(prefs.getString(KEY_HAPTIC_INTENSITY, HapticIntensity.MEDIUM.key))
+        set(value) = prefs.edit().putString(KEY_HAPTIC_INTENSITY, value.key).apply()
+
+    var keySoundEnabled: Boolean
+        get() = prefs.getBoolean(KEY_SOUND, false)
+        set(value) = prefs.edit().putBoolean(KEY_SOUND, value).apply()
+
+    var oneHandedMode: OneHandedMode
+        get() = OneHandedMode.fromKey(prefs.getString(KEY_ONE_HANDED, OneHandedMode.OFF.key))
+        set(value) = prefs.edit().putString(KEY_ONE_HANDED, value.key).apply()
+
+    /**
+     * Monotonic signal (wall-clock millis) that the learned-words file
+     * was wiped from Settings. The IME service watches this key through
+     * its preference listener and rebuilds its in-memory engine, so a
+     * wipe takes effect immediately instead of lingering in-session.
+     */
+    var learnedClearedAt: Long
+        get() = prefs.getLong(KEY_LEARNED_CLEARED_AT, 0L)
+        set(value) = prefs.edit().putLong(KEY_LEARNED_CLEARED_AT, value).apply()
+
+    fun requestLearnedWordsClear() {
+        learnedClearedAt = System.currentTimeMillis()
+    }
+
+    /** Per-app keyboard height scales, stored as `pkg=scale;pkg=scale`. */
+    fun heightScaleForPackage(pkg: String): Float? {
+        val raw = prefs.getString(KEY_APP_HEIGHTS, "") ?: return null
+        for (part in raw.split(';')) {
+            val eq = part.lastIndexOf('=')
+            if (eq > 0 && part.substring(0, eq) == pkg) {
+                return part.substring(eq + 1).toFloatOrNull()
+            }
+        }
+        return null
+    }
+
+    fun setHeightScaleForPackage(pkg: String, scale: Float) {
+        val entries = LinkedHashMap<String, Float>()
+        val raw = prefs.getString(KEY_APP_HEIGHTS, "").orEmpty()
+        for (part in raw.split(';')) {
+            val eq = part.lastIndexOf('=')
+            if (eq <= 0) continue
+            val value = part.substring(eq + 1).toFloatOrNull() ?: continue
+            entries[part.substring(0, eq)] = value
+        }
+        entries[pkg] = scale
+        val encoded = entries.entries.joinToString(";") { "${it.key}=${it.value}" }
+        prefs.edit().putString(KEY_APP_HEIGHTS, encoded).apply()
+    }
+
+    fun clearAppHeightScales() {
+        prefs.edit().remove(KEY_APP_HEIGHTS).apply()
+    }
 
     var predictionsEnabled: Boolean
         get() = prefs.getBoolean(KEY_PREDICTIONS, true)
@@ -110,8 +249,10 @@ class WBoardPrefs(context: Context) {
         get() = prefs.getBoolean(KEY_CLIPBOARD_ENABLED, true)
         set(value) = prefs.edit().putBoolean(KEY_CLIPBOARD_ENABLED, value).apply()
 
+    // Default OFF: on API < 33 sensitive clips cannot be detected, so
+    // session history only records when the user explicitly opts in.
     var clipboardHistoryEnabled: Boolean
-        get() = prefs.getBoolean(KEY_CLIPBOARD_HISTORY, true)
+        get() = prefs.getBoolean(KEY_CLIPBOARD_HISTORY, false)
         set(value) = prefs.edit().putBoolean(KEY_CLIPBOARD_HISTORY, value).apply()
 
     var whisperModelId: String
@@ -145,5 +286,10 @@ class WBoardPrefs(context: Context) {
         private const val KEY_CLIPBOARD_ENABLED = "clipboard_enabled"
         private const val KEY_CLIPBOARD_HISTORY = "clipboard_history"
         private const val KEY_WHISPER_MODEL = "whisper_model_id"
+        private const val KEY_SOUND = "key_sound"
+        private const val KEY_HAPTIC_INTENSITY = "haptic_intensity"
+        private const val KEY_ONE_HANDED = "one_handed"
+        private const val KEY_APP_HEIGHTS = "app_heights"
+        const val KEY_LEARNED_CLEARED_AT = "learned_cleared_at"
     }
 }

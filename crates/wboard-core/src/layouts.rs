@@ -9,6 +9,7 @@ pub mod key_code {
     pub const MODE_SYMBOLS: i32 = -5;
     pub const MODE_ALPHA: i32 = -6;
     pub const MODE_MORE_SYMBOLS: i32 = -7;
+    pub const MODE_EMOJI: i32 = -8;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,6 +19,7 @@ pub enum KeyboardMode {
     Symbols = 1,
     MoreSymbols = 2,
     Numeric = 3,
+    Emoji = 4,
 }
 
 impl KeyboardMode {
@@ -26,6 +28,7 @@ impl KeyboardMode {
             1 => KeyboardMode::Symbols,
             2 => KeyboardMode::MoreSymbols,
             3 => KeyboardMode::Numeric,
+            4 => KeyboardMode::Emoji,
             _ => KeyboardMode::Alpha,
         }
     }
@@ -110,11 +113,9 @@ fn key_hint(ch: char, hint: &str, long_press: &[&str]) -> KeySpec {
     }
 }
 
-fn key_plain_hint(ch: char, hint: &str) -> KeySpec {
-    KeySpec {
-        hint: Some(hint.to_string()),
-        ..key(ch)
-    }
+fn emoji_key(emoji: &str) -> KeySpec {
+    let code = emoji.chars().next().map(|c| c as i32).unwrap_or(0);
+    KeySpec::new(code, emoji)
 }
 
 fn number_row() -> Vec<KeySpec> {
@@ -229,6 +230,7 @@ fn symbol_rows(with_number_row: bool) -> Vec<Vec<KeySpec>> {
         KeySpec::special(key_code::MODE_MORE_SYMBOLS, "=\\<", 1.45),
         key('*'), key('"'), key('\''), key(':'),
         key(';'), key('!'), key('?'),
+        KeySpec::special(key_code::MODE_EMOJI, "\u{1F600}", 1.0),
         KeySpec::special(key_code::BACKSPACE, "\u{232B}", 1.45),
     ]);
     rows.push(symbol_bottom_row(key_code::MODE_ALPHA, "ABC"));
@@ -255,6 +257,7 @@ fn more_symbol_rows(with_number_row: bool) -> Vec<Vec<KeySpec>> {
         },
         key('['), key(']'), key('<'), key('>'),
         key('\u{00A9}'), key('\u{00AE}'), key('\u{2122}'),
+        KeySpec::special(key_code::MODE_EMOJI, "\u{1F600}", 1.0),
         KeySpec::special(key_code::BACKSPACE, "\u{232B}", 1.45),
     ]);
     rows.push(vec![
@@ -265,6 +268,37 @@ fn more_symbol_rows(with_number_row: bool) -> Vec<Vec<KeySpec>> {
         key('<'),
         KeySpec::space("Spasi"),
         key('>'),
+        KeySpec::accent_enter(),
+    ]);
+    rows
+}
+
+fn emoji_rows(with_number_row: bool) -> Vec<Vec<KeySpec>> {
+    // Everyday faces/gestures/objects, single codepoints (plus VS16 on
+    // the heart) so every key stays one tap = one committed grapheme.
+    let emojis: [&str; 30] = [
+        "\u{1F600}", "\u{1F601}", "\u{1F602}", "\u{1F923}", "\u{1F60A}",
+        "\u{1F60D}", "\u{1F618}", "\u{1F60E}", "\u{1F914}", "\u{1F634}",
+        "\u{1F62D}", "\u{1F621}", "\u{1F970}", "\u{1F60B}", "\u{1F917}",
+        "\u{1F60F}", "\u{1F644}", "\u{1F62C}", "\u{1F92F}", "\u{1F631}",
+        "\u{1F44D}", "\u{1F44E}", "\u{1F44F}", "\u{1F64F}", "\u{1F4AA}",
+        "\u{1F525}", "\u{2764}\u{FE0F}", "\u{2728}", "\u{2B50}", "\u{1F389}",
+    ];
+    let mut rows = Vec::new();
+    if with_number_row {
+        rows.push(number_row());
+    }
+    for chunk in emojis.chunks(10) {
+        rows.push(chunk.iter().map(|e| emoji_key(e)).collect());
+    }
+    rows.push(vec![
+        KeySpec {
+            hold_action: HoldAction::Clipboard,
+            ..KeySpec::special(key_code::MODE_ALPHA, "ABC", 1.4)
+        },
+        KeySpec::comma_key(),
+        KeySpec::space("Spasi"),
+        key('.'),
         KeySpec::accent_enter(),
     ]);
     rows
@@ -298,6 +332,7 @@ pub fn rows_for(mode: KeyboardMode, show_number_row: bool) -> Vec<Vec<KeySpec>> 
         KeyboardMode::Symbols => symbol_rows(show_number_row),
         KeyboardMode::MoreSymbols => more_symbol_rows(show_number_row),
         KeyboardMode::Numeric => numeric_rows(),
+        KeyboardMode::Emoji => emoji_rows(show_number_row),
     }
 }
 
@@ -375,6 +410,36 @@ mod tests {
         assert_eq!(sym.hold_action, HoldAction::Clipboard);
         assert_eq!(comma.hold_action, HoldAction::Settings);
         assert_eq!(space.hold_action, HoldAction::Voice);
+    }
+
+    #[test]
+    fn emoji_layout_matches_alpha_row_counts_and_is_reachable() {
+        for show_number_row in [false, true] {
+            assert_eq!(
+                rows_for(KeyboardMode::Emoji, show_number_row).len(),
+                rows_for(KeyboardMode::Alpha, show_number_row).len()
+            );
+            let bottom = rows_for(KeyboardMode::Emoji, show_number_row)
+                .last()
+                .unwrap()
+                .clone();
+            assert!(bottom.iter().any(|k| k.code == key_code::MODE_ALPHA));
+        }
+        for mode in [KeyboardMode::Symbols, KeyboardMode::MoreSymbols] {
+            let rows = rows_for(mode, false);
+            assert!(rows
+                .iter()
+                .flatten()
+                .any(|k| k.code == key_code::MODE_EMOJI));
+        }
+        let emoji_rows = rows_for(KeyboardMode::Emoji, false);
+        let emoji_labels: Vec<&str> = emoji_rows
+            .iter()
+            .flatten()
+            .filter(|k| k.code > 0)
+            .map(|k| k.label.as_str())
+            .collect();
+        assert!(emoji_labels.iter().any(|l| l.contains('\u{1F600}')));
     }
 
     #[test]

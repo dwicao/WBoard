@@ -3,6 +3,8 @@
     <string name="app_name">WBoard</string>
     <string name="app_tagline">Keyboard minimalis &amp; privat dengan suara Indonesia &amp; prediksi teks</string>
     <string name="settings_title">Pengaturan WBoard</string>
+    <string name="subtype_indonesian">Bahasa Indonesia</string>
+    <string name="subtype_english">Inggris (AS)</string>
 
     <string name="setup_section_title">Pengaturan Cepat</string>
     <string name="step_enable_ime">1. Aktifkan WBoard</string>
@@ -66,7 +68,20 @@
     <string name="cat_clipboard">Clipboard Privat</string>
     <string name="pref_clipboard_enabled">Tampilkan Tombol Clipboard</string>
     <string name="pref_clipboard_history">Simpan Riwayat Sesi (RAM saja)</string>
-    <string name="pref_clipboard_history_desc">Tidak pernah disimpan ke penyimpanan; melewati klip sensitif</string>
+    <string name="pref_clipboard_history_desc">Tidak pernah disimpan ke penyimpanan; klip yang ditandai sensitif oleh pengelola kata sandi dilewati (deteksi butuh Android 13+; di versi lebih lama matikan ini jika Anda menyalin rahasia)</string>
+    <string name="a11y_clip_pin">Sematkan klip</string>
+    <string name="a11y_clip_unpin">Lepas sematan klip</string>
+    <string name="a11y_clip_delete">Hapus klip</string>
+    <string name="a11y_more_suggestions">Tampilkan saran lain</string>
+    <string name="a11y_key_shift">Shift</string>
+    <string name="a11y_key_backspace">Hapus</string>
+    <string name="a11y_key_space">Spasi</string>
+    <string name="a11y_key_symbols">Simbol</string>
+    <string name="a11y_key_alpha">Huruf</string>
+    <string name="a11y_key_more_symbols">Simbol lain</string>
+    <string name="a11y_key_emoji">Emoji</string>
+    <string name="a11y_voice_stop">Berhenti input suara</string>
+    <string name="a11y_voice_cancel">Batalkan input suara</string>
 
     <string name="playground_title">Uji Coba Keyboard &amp; Suara</string>
     <string name="playground_hint">Ketik di sini atau tahan Spasi untuk suara…</string>
@@ -78,6 +93,9 @@
     <string name="pref_number_row">Tampilkan Baris Angka</string>
     <string name="pref_key_popup">Popup Tombol</string>
     <string name="pref_haptics">Getar Tombol</string>
+    <string name="pref_haptic_intensity">Kekuatan Getar</string>
+    <string name="pref_key_sound">Suara Tombol</string>
+    <string name="pref_one_handed">Mode Satu Tangan</string>
 
     <string name="cat_typing">Prediksi &amp; Pengetikan Indonesia</string>
     <string name="pref_predictions">Prediksi Teks Indonesia</string>

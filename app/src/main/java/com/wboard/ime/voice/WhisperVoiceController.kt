@@ -46,7 +46,7 @@ class WhisperVoiceController(
         applyPunctuation: Boolean,
         capitalizeFirst: Boolean
     ): Boolean {
-        if (!IndonesianVoiceController.hasAudioPermission(context)) {
+        if (!MicPermission.hasAudioPermission(context)) {
             listener.onVoiceError("no_permission")
             return false
         }
@@ -153,6 +153,13 @@ class WhisperVoiceController(
                     mainHandler.post { listener.onVoiceError("model_load") }
                     return@execute
                 }
+                // Cancel pressed while the model was preloading: the
+                // blocking JNI load cannot be aborted mid-flight, but
+                // transcription must not start (or deliver) afterwards.
+                if (cancelled.get()) {
+                    mainHandler.post { listener.onVoiceStopped() }
+                    return@execute
+                }
                 val rawText = engine.transcribeIndonesian(trimmed)
                 val processed = IndonesianVoicePostProcessor.process(
                     rawText = rawText,
@@ -160,10 +167,10 @@ class WhisperVoiceController(
                     capitalizeFirst = capitalizeFirst
                 )
                 mainHandler.post {
-                    if (processed.isNotEmpty()) {
-                        listener.onVoiceFinalResult(processed)
-                    } else {
+                    if (cancelled.get() || processed.isEmpty()) {
                         listener.onVoiceStopped()
+                    } else {
+                        listener.onVoiceFinalResult(processed)
                     }
                 }
             }

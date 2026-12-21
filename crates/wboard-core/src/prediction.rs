@@ -101,6 +101,10 @@ impl TrieNode {
 pub struct IndonesianPredictionEngine {
     nodes: Vec<TrieNode>,
     lexicon: HashMap<String, i32>,
+    /// Dictionary frequency per word exactly as loaded, before any
+    /// learned-word boosting. `clear_user_words` restores trie/lexicon
+    /// frequencies from this snapshot so a wipe really unlearns.
+    base_lexicon: HashMap<String, i32>,
     words_by_length: HashMap<usize, Vec<WordEntry>>,
     bigrams: HashMap<String, Vec<WordEntry>>,
     trigrams: HashMap<(String, String), Vec<WordEntry>>,
@@ -163,6 +167,10 @@ impl IndonesianPredictionEngine {
                 continue;
             };
             if !word.is_empty() && freq > 0 {
+                let base = self.base_lexicon.entry(word.clone()).or_insert(freq);
+                if freq > *base {
+                    *base = freq;
+                }
                 self.insert_word(&word, freq, freq >= FUZZY_MIN_FREQ);
             }
         }
@@ -254,12 +262,8 @@ impl IndonesianPredictionEngine {
             let w = raw_word.trim().to_lowercase();
             if char_len(&w) >= 2 && *count > 0 {
                 self.user_words.insert(w.clone(), *count);
-                let boosted = self
-                    .lexicon
-                    .get(&w)
-                    .copied()
-                    .unwrap_or(BASE_USER_FREQ)
-                    + count * 40;
+                let base = self.lexicon.get(&w).copied().unwrap_or(BASE_USER_FREQ);
+                let boosted = base.saturating_add(count.saturating_mul(40));
                 self.insert_word(&w, boosted, true);
             }
         }
@@ -272,16 +276,67 @@ impl IndonesianPredictionEngine {
         {
             return;
         }
-        let next_count = self.user_words.get(&clean).copied().unwrap_or(0) + 1;
+        let next_count = self.user_words.get(&clean).copied().unwrap_or(0).saturating_add(1);
         self.user_words.insert(clean.clone(), next_count);
-        let boosted = self.lexicon.get(&clean).copied().unwrap_or(BASE_USER_FREQ) + 50;
+        let base = self.lexicon.get(&clean).copied().unwrap_or(BASE_USER_FREQ);
+        let boosted = base.saturating_add(50);
         self.insert_word(&clean, boosted, true);
     }
 
+    /// Drops every learned word AND undoes its effect on the trie:
+    /// words that exist in the base dictionary return to their loaded
+    /// frequency, learned-only words are removed entirely. (The old
+    /// port kept boosted trie frequencies, so "cleared" words kept
+    /// surfacing for the rest of the IME session.)
     pub fn clear_user_words(&mut self) {
-        // Faithful to Kotlin: only the boost counts are dropped; words
-        // already inserted into the trie keep their boosted frequency.
+        let learned: Vec<String> = self.user_words.keys().cloned().collect();
         self.user_words.clear();
+        for word in &learned {
+            self.restore_base_freq(word);
+        }
+    }
+
+    fn restore_base_freq(&mut self, word: &str) {
+        match self.base_lexicon.get(word).copied() {
+            Some(base_freq) => {
+                self.lexicon.insert(word.to_string(), base_freq);
+                if let Some(node_idx) = self.find_terminal(word) {
+                    self.nodes[node_idx].freq = base_freq;
+                }
+                if let Some(bucket) = self.words_by_length.get_mut(&char_len(word)) {
+                    for entry in bucket.iter_mut() {
+                        if entry.word == word {
+                            entry.freq = base_freq;
+                        }
+                    }
+                }
+            }
+            None => {
+                self.lexicon.remove(word);
+                if let Some(node_idx) = self.find_terminal(word) {
+                    self.nodes[node_idx].word = None;
+                    self.nodes[node_idx].freq = 0;
+                }
+                if let Some(bucket) = self.words_by_length.get_mut(&char_len(word)) {
+                    bucket.retain(|entry| entry.word != word);
+                }
+            }
+        }
+        // Note: ancestor `max_subtree_freq` values may stay stale-high
+        // after a downgrade. That only weakens best-first pruning
+        // (more nodes visited); returned frequencies stay correct.
+    }
+
+    fn find_terminal(&self, word: &str) -> Option<usize> {
+        let mut node_idx = 0usize;
+        for ch in word.chars() {
+            node_idx = self.get_child(node_idx, ch)?;
+        }
+        if self.nodes[node_idx].word.as_deref() == Some(word) {
+            Some(node_idx)
+        } else {
+            None
+        }
     }
 
     pub fn suggest(
@@ -386,12 +441,24 @@ impl IndonesianPredictionEngine {
             b_exact
                 .cmp(&a_exact)
                 .then_with(|| {
-                    let fa = self.effective_freq(&a.word, a.freq)
-                        + follower_freq.get(&a.word).copied().unwrap_or(0)
-                            * BIGRAM_BOOST_MULTIPLIER;
-                    let fb = self.effective_freq(&b.word, b.freq)
-                        + follower_freq.get(&b.word).copied().unwrap_or(0)
-                            * BIGRAM_BOOST_MULTIPLIER;
+                    let fa = self
+                        .effective_freq(&a.word, a.freq)
+                        .saturating_add(
+                            follower_freq
+                                .get(&a.word)
+                                .copied()
+                                .unwrap_or(0)
+                                .saturating_mul(BIGRAM_BOOST_MULTIPLIER),
+                        );
+                    let fb = self
+                        .effective_freq(&b.word, b.freq)
+                        .saturating_add(
+                            follower_freq
+                                .get(&b.word)
+                                .copied()
+                                .unwrap_or(0)
+                                .saturating_mul(BIGRAM_BOOST_MULTIPLIER),
+                        );
                     fb.cmp(&fa)
                 })
                 .then_with(|| match a.word.cmp(&b.word) {
@@ -642,7 +709,7 @@ impl IndonesianPredictionEngine {
                             self.trigrams.get(&(f2.clone(), f1.clone()))
                         {
                             for entry in entries {
-                                let boosted = entry.freq * TRIGRAM_BOOST;
+                                let boosted = entry.freq.saturating_mul(TRIGRAM_BOOST);
                                 let existing = out.get(&entry.word).copied();
                                 if existing.is_none() || boosted > existing.unwrap() {
                                     out.insert(entry.word.clone(), boosted);
@@ -661,6 +728,7 @@ impl IndonesianPredictionEngine {
             node.clear();
         }
         self.lexicon.clear();
+        self.base_lexicon.clear();
         self.words_by_length.clear();
         self.bigrams.clear();
         self.trigrams.clear();
@@ -722,7 +790,13 @@ impl IndonesianPredictionEngine {
     }
 
     fn effective_freq(&self, word: &str, base_freq: i32) -> i32 {
-        base_freq + self.user_words.get(word).copied().unwrap_or(0) * 180
+        let boost = self
+            .user_words
+            .get(word)
+            .copied()
+            .unwrap_or(0)
+            .saturating_mul(180);
+        base_freq.saturating_add(boost)
     }
 
     fn collect_prefix_best_first(&self, prefix: &str, limit: usize) -> Vec<WordEntry> {
@@ -878,9 +952,13 @@ impl IndonesianPredictionEngine {
                 let dist =
                     weighted_damerau_levenshtein(&query_chars, &word_chars, max_weighted_dist);
                 if dist <= max_weighted_dist {
-                    let boosted_freq = self.effective_freq(&entry.word, entry.freq)
-                        + follower_freq.get(&entry.word).copied().unwrap_or(0)
-                            * BIGRAM_BOOST_MULTIPLIER;
+                    let boosted_freq = self.effective_freq(&entry.word, entry.freq).saturating_add(
+                        follower_freq
+                            .get(&entry.word)
+                            .copied()
+                            .unwrap_or(0)
+                            .saturating_mul(BIGRAM_BOOST_MULTIPLIER),
+                    );
                     let rank_score = boosted_freq as f64 / (1.0 + dist * 4.5);
                     scored.push((entry.word.clone(), dist, rank_score));
                 }
@@ -1230,5 +1308,48 @@ mod tests {
                 .as_deref(),
             Some("besok")
         );
+    }
+
+    #[test]
+    fn clear_user_words_restores_base_freq_and_removes_learned_only() {
+        let mut mini = IndonesianPredictionEngine::new();
+        mini.load_from_texts(
+            "apel\t1000\naplikasi\t900\npisang\t800\n",
+            Some(""),
+            Some(""),
+        );
+        // Heavy learning boosts aplikasi above apel and adds a
+        // learned-only word under the same prefix.
+        mini.set_user_words(&[
+            ("aplikasi".to_string(), 100),
+            ("apricot".to_string(), 100),
+        ]);
+        let boosted = mini.suggest("ap", None, 3, true, true);
+        assert_eq!(boosted.suggestions[0].text, "aplikasi");
+        assert!(texts(&boosted).iter().any(|t| t == "apricot"));
+
+        mini.clear_user_words();
+
+        // Base frequencies restored: apel leads again, and the
+        // learned-only word no longer surfaces anywhere.
+        let cleared = mini.suggest("ap", None, 3, true, true);
+        assert_eq!(cleared.suggestions[0].text, "apel");
+        assert!(!texts(&cleared).iter().any(|t| t == "apricot"));
+        let apr = mini.suggest("apr", None, 3, true, true);
+        assert!(!texts(&apr).iter().any(|t| t == "apricot"));
+    }
+
+    #[test]
+    fn clear_user_words_is_idempotent_and_relearning_works_after() {
+        let mut mini = IndonesianPredictionEngine::new();
+        mini.load_from_texts("apel\t1000\naplikasi\t900\n", Some(""), Some(""));
+        mini.clear_user_words();
+        mini.record_user_word("aplikasi");
+        let res = mini.suggest("apl", None, 3, true, true);
+        assert_eq!(res.suggestions[0].text, "aplikasi");
+        mini.clear_user_words();
+        mini.clear_user_words();
+        let after = mini.suggest("ap", None, 3, true, true);
+        assert_eq!(after.suggestions[0].text, "apel");
     }
 }

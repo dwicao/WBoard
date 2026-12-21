@@ -73,7 +73,20 @@
     <string name="cat_clipboard">Private Clipboard</string>
     <string name="pref_clipboard_enabled">Show Clipboard Button</string>
     <string name="pref_clipboard_history">Keep Session History (RAM only)</string>
-    <string name="pref_clipboard_history_desc">Never saved to disk; skips sensitive password-manager clips</string>
+    <string name="pref_clipboard_history_desc">Never saved to disk; clips marked sensitive by password managers are skipped (detection needs Android 13+; on older versions keep this off if you copy secrets)</string>
+    <string name="a11y_clip_pin">Pin clip</string>
+    <string name="a11y_clip_unpin">Unpin clip</string>
+    <string name="a11y_clip_delete">Delete clip</string>
+    <string name="a11y_more_suggestions">Show more suggestions</string>
+    <string name="a11y_key_shift">Shift</string>
+    <string name="a11y_key_backspace">Backspace</string>
+    <string name="a11y_key_space">Space</string>
+    <string name="a11y_key_symbols">Symbols</string>
+    <string name="a11y_key_alpha">Letters</string>
+    <string name="a11y_key_more_symbols">More symbols</string>
+    <string name="a11y_key_emoji">Emoji</string>
+    <string name="a11y_voice_stop">Stop voice input</string>
+    <string name="a11y_voice_cancel">Cancel voice input</string>
 
     <!-- Test Playground -->
     <string name="playground_title">Test Keyboard &amp; Voice</string>
@@ -87,6 +100,9 @@
     <string name="pref_number_row">Show Number Row</string>
     <string name="pref_key_popup">Key Press Popup</string>
     <string name="pref_haptics">Haptic Feedback</string>
+    <string name="pref_haptic_intensity">Haptic Intensity</string>
+    <string name="pref_key_sound">Key Press Sound</string>
+    <string name="pref_one_handed">One-Handed Mode</string>
 
     <string name="cat_typing">Indonesian Prediction &amp; Typing</string>
     <string name="pref_predictions">Indonesian Text Prediction</string>

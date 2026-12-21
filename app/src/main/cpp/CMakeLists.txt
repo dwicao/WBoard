@@ -18,10 +18,18 @@ set(WHISPER_CURL OFF CACHE BOOL "" FORCE)
 set(WHISPER_SDL2 OFF CACHE BOOL "" FORCE)
 set(WHISPER_ALL_WARNINGS OFF CACHE BOOL "" FORCE)
 set(GGML_OPENMP OFF CACHE BOOL "" FORCE)
+# GGML_NATIVE stays OFF: -march=native would bake the CI runner's (x86)
+# CPU flags into arm64 binaries. KleidiAI instead provides optimized
+# ARM64 GEMM kernels where supported (arm64-v8a only; the armeabi-v7a
+# build keeps the portable kernels).
 set(GGML_NATIVE OFF CACHE BOOL "" FORCE)
 set(GGML_ALL_WARNINGS OFF CACHE BOOL "" FORCE)
 set(GGML_CPU ON CACHE BOOL "" FORCE)
-set(GGML_CPU_KLEIDIAI OFF CACHE BOOL "" FORCE)
+if(CMAKE_ANDROID_ARCH_ABI STREQUAL "arm64-v8a")
+    set(GGML_CPU_KLEIDIAI ON CACHE BOOL "" FORCE)
+else()
+    set(GGML_CPU_KLEIDIAI OFF CACHE BOOL "" FORCE)
+endif()
 
 FetchContent_Declare(
     whisper_src

@@ -2,6 +2,7 @@ package com.wboard.ime.ui
 
 import android.Manifest
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
 import android.graphics.Typeface
 import android.net.Uri
@@ -25,8 +26,7 @@ import com.wboard.ime.R
 import com.wboard.ime.prefs.WBoardPrefs
 import com.wboard.ime.update.Updater
 import com.wboard.ime.voice.DeviceSpecAdvisor
-import com.wboard.ime.voice.IndonesianVoiceController
-import com.wboard.ime.voice.VoiceResultBridge
+import com.wboard.ime.voice.MicPermission
 import com.wboard.ime.voice.WhisperModelManager
 import com.wboard.ime.voice.WhisperModelManager.ModelVariant
 import com.wboard.ime.voice.WhisperVoiceController
@@ -50,6 +50,10 @@ class MainActivity : Activity(), WhisperVoiceController.Listener {
     private lateinit var prefs: WBoardPrefs
     private lateinit var voiceController: WhisperVoiceController
     private lateinit var specReport: DeviceSpecAdvisor.SpecReport
+
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(CompanionTheme.wrapBaseContext(newBase))
+    }
 
     private var availableUpdate: Updater.Info? = null
     private var downloadedApk: File? = null
@@ -114,7 +118,7 @@ class MainActivity : Activity(), WhisperVoiceController.Listener {
         }
 
         btnTestVoice.setOnClickListener {
-            if (!IndonesianVoiceController.hasAudioPermission(this)) {
+            if (!MicPermission.hasAudioPermission(this)) {
                 requestMicPermission()
                 return@setOnClickListener
             }
@@ -153,10 +157,6 @@ class MainActivity : Activity(), WhisperVoiceController.Listener {
 
     override fun onResume() {
         super.onResume()
-        VoiceResultBridge.consumePending()?.let { voiceText ->
-            editPlayground.append(if (editPlayground.text.isEmpty()) voiceText else " $voiceText")
-            txtVoiceStatus.text = getString(R.string.voice_test_result, voiceText)
-        }
         refreshStatus()
     }
 
@@ -430,7 +430,7 @@ class MainActivity : Activity(), WhisperVoiceController.Listener {
 
     private fun handleMicIntent(intent: Intent?) {
         if (intent?.getBooleanExtra(EXTRA_REQUEST_MIC, false) == true &&
-            !IndonesianVoiceController.hasAudioPermission(this)
+            !MicPermission.hasAudioPermission(this)
         ) {
             requestMicPermission()
         }
@@ -474,7 +474,7 @@ class MainActivity : Activity(), WhisperVoiceController.Listener {
         val enabled = imm.enabledInputMethodList.any { it.packageName == packageName }
         val defaultIme = Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
         val active = defaultIme?.startsWith("$packageName/") == true
-        val micGranted = IndonesianVoiceController.hasAudioPermission(this)
+        val micGranted = MicPermission.hasAudioPermission(this)
 
         statusEnableIme.text = if (enabled) {
             getString(R.string.status_enabled)

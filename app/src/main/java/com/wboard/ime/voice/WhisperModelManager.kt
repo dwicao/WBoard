@@ -3,10 +3,9 @@ package com.wboard.ime.voice
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import com.wboard.ime.bridge.WBoardRust
+import com.wboard.ime.download.VerifiedDownloader
 import java.io.File
-import java.net.HttpURLConnection
-import java.net.URL
-import java.security.MessageDigest
 import java.util.concurrent.Executors
 
 /**
@@ -15,70 +14,114 @@ import java.util.concurrent.Executors
  */
 object WhisperModelManager {
 
-    enum class ModelVariant(
-        val id: String,
-        val tierLabel: String,
-        val fileName: String,
-        val displayName: String,
-        val specSummary: String,
-        val url: String,
-        val sizeBytes: Long,
-        val sha256: String
-    ) {
-        TINY_Q5_1(
-            id = "tiny_q5_1",
-            tierLabel = "LOW",
-            fileName = "ggml-tiny-q5_1.bin",
-            displayName = "Whisper Tiny Q5_1 (~31 MB)",
-            specSummary = "Min RAM 3 GB · Paling cepat & ringan, akurasi dasar",
-            url = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-tiny-q5_1.bin",
-            sizeBytes = 32_152_673L,
-            sha256 = "818710568da3ca15689e31a743197b520007872ff9576237bda97bd1b469c3d7"
-        ),
-        BASE_Q5_1(
-            id = "base_q5_1",
-            tierLabel = "STANDARD",
-            fileName = "ggml-base-q5_1.bin",
-            displayName = "Whisper Base Q5_1 (~57 MB)",
-            specSummary = "Min RAM 4 GB · Seimbang untuk HP kelas menengah",
-            url = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base-q5_1.bin",
-            sizeBytes = 59_707_625L,
-            sha256 = "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898"
-        ),
-        SMALL_Q5_1(
-            id = "small_q5_1",
-            tierLabel = "OPTIMAL",
-            fileName = "ggml-small-q5_1.bin",
-            displayName = "Whisper Small Q5_1 (~181 MB)",
-            specSummary = "Min RAM 6 GB (64-bit) · Sweet-spot terbaik: cepat & akurat ID/gaul",
-            url = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin",
-            sizeBytes = 190_085_487L,
-            sha256 = "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb"
-        ),
-        LARGE_V3_TURBO_Q5_0(
-            id = "large_v3_turbo_q5_0",
-            tierLabel = "HIGH / TURBO",
-            fileName = "ggml-large-v3-turbo-q5_0.bin",
-            displayName = "Large-v3 Turbo Q5_0 (~547 MB)",
-            specSummary = "Min RAM 8 GB (64-bit) · Akurasi tinggi kelas Large-v3, decoder cepat",
-            url = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q5_0.bin",
-            sizeBytes = 574_041_195L,
-            sha256 = "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2"
-        ),
-        LARGE_V3_TURBO_Q8_0(
-            id = "large_v3_turbo_q8_0",
-            tierLabel = "MAX",
-            fileName = "ggml-large-v3-turbo-q8_0.bin",
-            displayName = "Large-v3 Turbo Q8_0 (~834 MB)",
-            specSummary = "Min RAM 12 GB (64-bit Flagship) · Akurasi maksimal Bahasa Indonesia & gaul",
-            url = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q8_0.bin",
-            sizeBytes = 874_188_075L,
-            sha256 = "317eb69c11673c9de1e1f0d459b253999804ec71ac4c23c17ecf5fbe24e259a1"
-        );
+    /**
+     * Model variants. All descriptive/download metadata lives in the
+     * Rust core (`device.rs`, `ALL_MODEL_VARIANTS`) and is read over
+     * JNI; the enum only carries the stable id. A built-in copy of the
+     * table is kept solely as a fallback for when the Rust library
+     * failed to load.
+     */
+    enum class ModelVariant(val id: String) {
+        TINY_Q5_1("tiny_q5_1"),
+        BASE_Q5_1("base_q5_1"),
+        SMALL_Q5_1("small_q5_1"),
+        LARGE_V3_TURBO_Q5_0("large_v3_turbo_q5_0"),
+        LARGE_V3_TURBO_Q8_0("large_v3_turbo_q8_0");
+
+        val tierLabel: String get() = meta().tierLabel
+        val fileName: String get() = meta().fileName
+        val displayName: String get() = meta().displayName
+        val specSummary: String get() = meta().specSummary
+        val sizeBytes: Long get() = meta().sizeBytes
+        val sha256: String get() = meta().sha256
+        val url: String get() = MODEL_DOWNLOAD_BASE_URL + fileName
+
+        private fun meta(): Meta = metaById[id] ?: FALLBACK_META.getValue(id)
+
+        data class Meta(
+            val tierLabel: String,
+            val fileName: String,
+            val displayName: String,
+            val specSummary: String,
+            val sizeBytes: Long,
+            val sha256: String
+        )
 
         companion object {
+            private const val MODEL_DOWNLOAD_BASE_URL =
+                "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/"
+
             fun fromId(id: String?): ModelVariant =
                 entries.firstOrNull { it.id == id } ?: SMALL_Q5_1
+
+            private val metaById: Map<String, Meta> by lazy {
+                loadMetaFromRust() ?: FALLBACK_META
+            }
+
+            private fun loadMetaFromRust(): Map<String, Meta>? {
+                if (!WBoardRust.available) return null
+                val packed = runCatching { WBoardRust.nativeModelVariants() }.getOrNull()
+                    ?: return null
+                if (packed.isEmpty()) return null
+                val map = LinkedHashMap<String, Meta>()
+                for (record in packed.split(WBoardRust.SEP)) {
+                    val f = record.split('\u001D')
+                    if (f.size != 7) continue
+                    val size = f[5].toLongOrNull() ?: continue
+                    map[f[0]] = Meta(
+                        tierLabel = f[1],
+                        fileName = f[2],
+                        displayName = f[3],
+                        specSummary = f[4],
+                        sizeBytes = size,
+                        sha256 = f[6]
+                    )
+                }
+                return map.ifEmpty { null }
+            }
+
+            private val FALLBACK_META: Map<String, Meta> = mapOf(
+                "tiny_q5_1" to Meta(
+                    tierLabel = "LOW",
+                    fileName = "ggml-tiny-q5_1.bin",
+                    displayName = "Whisper Tiny Q5_1 (~31 MB)",
+                    specSummary = "Min RAM 3 GB · Paling cepat & ringan, akurasi dasar",
+                    sizeBytes = 32_152_673L,
+                    sha256 = "818710568da3ca15689e31a743197b520007872ff9576237bda97bd1b469c3d7"
+                ),
+                "base_q5_1" to Meta(
+                    tierLabel = "STANDARD",
+                    fileName = "ggml-base-q5_1.bin",
+                    displayName = "Whisper Base Q5_1 (~57 MB)",
+                    specSummary = "Min RAM 4 GB · Seimbang untuk HP kelas menengah",
+                    sizeBytes = 59_707_625L,
+                    sha256 = "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898"
+                ),
+                "small_q5_1" to Meta(
+                    tierLabel = "OPTIMAL",
+                    fileName = "ggml-small-q5_1.bin",
+                    displayName = "Whisper Small Q5_1 (~181 MB)",
+                    specSummary = "Min RAM 6 GB (64-bit) · Sweet-spot terbaik: cepat & akurat ID/gaul",
+                    sizeBytes = 190_085_487L,
+                    sha256 = "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb"
+                ),
+                "large_v3_turbo_q5_0" to Meta(
+                    tierLabel = "HIGH / TURBO",
+                    fileName = "ggml-large-v3-turbo-q5_0.bin",
+                    displayName = "Large-v3 Turbo Q5_0 (~547 MB)",
+                    specSummary = "Min RAM 8 GB (64-bit) · Akurasi tinggi kelas Large-v3, decoder cepat",
+                    sizeBytes = 574_041_195L,
+                    sha256 = "394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2"
+                ),
+                "large_v3_turbo_q8_0" to Meta(
+                    tierLabel = "MAX",
+                    fileName = "ggml-large-v3-turbo-q8_0.bin",
+                    displayName = "Large-v3 Turbo Q8_0 (~834 MB)",
+                    specSummary = "Min RAM 12 GB (64-bit Flagship) · Akurasi maksimal Bahasa Indonesia & gaul",
+                    sizeBytes = 874_188_075L,
+                    sha256 = "317eb69c11673c9de1e1f0d459b253999804ec71ac4c23c17ecf5fbe24e259a1"
+                )
+            )
         }
     }
 
@@ -137,7 +180,10 @@ object WhisperModelManager {
                 }
                 val part = File(target.parentFile, "${target.name}.part").apply { delete() }
                 try {
-                    stream(variant.url) { input, contentLength ->
+                    VerifiedDownloader.stream(
+                        variant.url,
+                        "WBoard-model-downloader"
+                    ) { input, contentLength ->
                         val total = if (contentLength > 0) contentLength else variant.sizeBytes
                         var done = 0L
                         var lastReport = 0L
@@ -163,7 +209,7 @@ object WhisperModelManager {
                             "Incomplete download (${part.length()} / ${variant.sizeBytes} bytes)"
                         )
                     }
-                    if (!sha256Matches(part, variant.sha256)) {
+                    if (!VerifiedDownloader.sha256Matches(part, variant.sha256)) {
                         throw IllegalStateException("Model SHA-256 verification failed")
                     }
                     if (target.exists()) target.delete()
@@ -178,49 +224,5 @@ object WhisperModelManager {
             }
             mainHandler.post { onComplete(result) }
         }
-    }
-
-    private fun sha256Matches(file: File, expectedHex: String): Boolean {
-        val digest = MessageDigest.getInstance("SHA-256")
-        file.inputStream().use { input ->
-            val buf = ByteArray(64 * 1024)
-            while (true) {
-                val read = input.read(buf)
-                if (read <= 0) break
-                digest.update(buf, 0, read)
-            }
-        }
-        val actual = digest.digest().joinToString("") { "%02x".format(it) }
-        return actual.equals(expectedHex, ignoreCase = true)
-    }
-
-    private fun <T> stream(url: String, read: (java.io.InputStream, Long) -> T): T {
-        var address = url
-        repeat(8) {
-            val conn = (URL(address).openConnection() as HttpURLConnection).apply {
-                instanceFollowRedirects = true
-                connectTimeout = 20_000
-                readTimeout = 30_000
-                requestMethod = "GET"
-                setRequestProperty("User-Agent", "WBoard-model-downloader")
-            }
-            val code = conn.responseCode
-            if (code in 300..399) {
-                val next = conn.getHeaderField("Location")
-                conn.disconnect()
-                if (next.isNullOrBlank()) throw IllegalStateException("Empty redirect Location")
-                address = if (next.startsWith("http")) next else URL(URL(address), next).toString()
-            } else {
-                try {
-                    if (code !in 200..299) {
-                        throw IllegalStateException("HTTP $code")
-                    }
-                    return conn.inputStream.use { input -> read(input, conn.contentLengthLong) }
-                } finally {
-                    conn.disconnect()
-                }
-            }
-        }
-        throw IllegalStateException("Too many redirects")
     }
 }

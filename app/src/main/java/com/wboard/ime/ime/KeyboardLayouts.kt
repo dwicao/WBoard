@@ -10,13 +10,15 @@ object KeyCode {
     const val MODE_SYMBOLS = -5
     const val MODE_ALPHA = -6
     const val MODE_MORE_SYMBOLS = -7
+    const val MODE_EMOJI = -8
 }
 
 enum class KeyboardMode {
     ALPHA,
     SYMBOLS,
     MORE_SYMBOLS,
-    NUMERIC
+    NUMERIC,
+    EMOJI
 }
 
 enum class ShiftState {
@@ -53,8 +55,11 @@ data class KeySpec(
 object KeyboardLayouts {
 
     fun rowsFor(mode: KeyboardMode, showNumberRow: Boolean): List<List<KeySpec>> {
-        val packed = WBoardRust.nativeKeyboardRows(mode.ordinal, showNumberRow)
-        if (packed.isEmpty()) return emptyList()
+        if (!WBoardRust.available) return fallbackRows(mode)
+        val packed = runCatching {
+            WBoardRust.nativeKeyboardRows(mode.ordinal, showNumberRow)
+        }.getOrDefault("")
+        if (packed.isEmpty()) return fallbackRows(mode)
         return packed.split('\u001E').map { rowPacked ->
             if (rowPacked.isEmpty()) {
                 emptyList()
@@ -77,6 +82,43 @@ object KeyboardLayouts {
                     )
                 }
             }
+        }
+    }
+
+    /**
+     * Minimal QWERTY rows used only when the Rust library failed to
+     * load, so the keyboard stays usable (no predictions/emoji entry)
+     * instead of rendering blank.
+     */
+    private fun fallbackRows(mode: KeyboardMode): List<List<KeySpec>> {
+        fun letterRow(letters: String): List<KeySpec> =
+            letters.map { ch -> KeySpec(code = ch.code, label = ch.toString()) }
+
+        val alpha = listOf(
+            letterRow("qwertyuiop"),
+            letterRow("asdfghjkl"),
+            listOf(
+                KeySpec(KeyCode.SHIFT, "⇧", 1.45f, isSpecial = true)
+            ) + letterRow("zxcvbnm") + listOf(
+                KeySpec(KeyCode.BACKSPACE, "⌫", 1.45f, isSpecial = true)
+            ),
+            listOf(
+                KeySpec(
+                    KeyCode.MODE_SYMBOLS, "?123", 1.4f,
+                    isSpecial = true, holdAction = HoldAction.CLIPBOARD
+                ),
+                KeySpec(','.code, ","),
+                KeySpec(
+                    KeyCode.SPACE, "Bahasa Indonesia", 4.6f,
+                    holdAction = HoldAction.VOICE
+                ),
+                KeySpec('.'.code, "."),
+                KeySpec(KeyCode.ENTER, "↵", 1.5f, isAccent = true)
+            )
+        )
+        return when (mode) {
+            KeyboardMode.ALPHA -> alpha
+            else -> alpha
         }
     }
 }

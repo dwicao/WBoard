@@ -1,6 +1,7 @@
 package com.wboard.ime.ui
 
 import android.app.Activity
+import android.content.Context
 import android.os.Bundle
 import android.view.View
 import android.widget.AdapterView
@@ -19,6 +20,10 @@ class SettingsActivity : Activity() {
 
     private lateinit var prefs: WBoardPrefs
     private lateinit var userLexiconStore: UserLexiconStore
+
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(CompanionTheme.wrapBaseContext(newBase))
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -42,6 +47,9 @@ class SettingsActivity : Activity() {
 
         findViewById<Button>(R.id.btn_clear_learned).setOnClickListener {
             val cleared = userLexiconStore.clear()
+            // Signal the IME service (same process) to rebuild its
+            // in-memory engine now, not at next restart.
+            prefs.requestLearnedWordsClear()
             Toast.makeText(
                 this,
                 getString(R.string.toast_learned_cleared, cleared),
@@ -59,9 +67,19 @@ class SettingsActivity : Activity() {
             themes.map { it.label }
         )
         themeSpinner.setSelection(themes.indexOf(prefs.themeMode).coerceAtLeast(0))
+        var appliedTheme = prefs.themeMode
         themeSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
-                prefs.themeMode = themes[pos]
+                val selected = themes[pos]
+                prefs.themeMode = selected
+                // Changing the theme re-wraps the base context (see
+                // attachBaseContext); recreate so this activity picks
+                // it up immediately. Guarded against the listener's
+                // initial fire to avoid a recreate loop.
+                if (selected != appliedTheme) {
+                    appliedTheme = selected
+                    recreate()
+                }
             }
 
             override fun onNothingSelected(parent: AdapterView<*>?) = Unit
@@ -75,9 +93,48 @@ class SettingsActivity : Activity() {
             heights.map { it.label }
         )
         heightSpinner.setSelection(heights.indexOf(prefs.heightPreset).coerceAtLeast(0))
+        var appliedHeight = prefs.heightPreset
         heightSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
-                prefs.heightPreset = heights[pos]
+                val selected = heights[pos]
+                prefs.heightPreset = selected
+                // A new global preset supersedes per-app height memory.
+                if (selected != appliedHeight) {
+                    appliedHeight = selected
+                    prefs.clearAppHeightScales()
+                }
+            }
+
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+        }
+
+        val hapticSpinner = findViewById<Spinner>(R.id.spinner_haptic_intensity)
+        val intensities = WBoardPrefs.HapticIntensity.entries
+        hapticSpinner.adapter = ArrayAdapter(
+            this,
+            android.R.layout.simple_spinner_dropdown_item,
+            intensities.map { it.label }
+        )
+        hapticSpinner.setSelection(intensities.indexOf(prefs.hapticIntensity).coerceAtLeast(0))
+        hapticSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
+                prefs.hapticIntensity = intensities[pos]
+            }
+
+            override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+        }
+
+        val oneHandedSpinner = findViewById<Spinner>(R.id.spinner_one_handed)
+        val oneHandedModes = WBoardPrefs.OneHandedMode.entries
+        oneHandedSpinner.adapter = ArrayAdapter(
+            this,
+            android.R.layout.simple_spinner_dropdown_item,
+            oneHandedModes.map { it.label }
+        )
+        oneHandedSpinner.setSelection(oneHandedModes.indexOf(prefs.oneHandedMode).coerceAtLeast(0))
+        oneHandedSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, view: View?, pos: Int, id: Long) {
+                prefs.oneHandedMode = oneHandedModes[pos]
             }
 
             override fun onNothingSelected(parent: AdapterView<*>?) = Unit
@@ -88,6 +145,7 @@ class SettingsActivity : Activity() {
         bindSwitch(R.id.switch_number_row, prefs.showNumberRow) { prefs.showNumberRow = it }
         bindSwitch(R.id.switch_key_popup, prefs.keyPopupEnabled) { prefs.keyPopupEnabled = it }
         bindSwitch(R.id.switch_haptics, prefs.hapticFeedbackEnabled) { prefs.hapticFeedbackEnabled = it }
+        bindSwitch(R.id.switch_key_sound, prefs.keySoundEnabled) { prefs.keySoundEnabled = it }
 
         bindSwitch(R.id.switch_predictions, prefs.predictionsEnabled) { prefs.predictionsEnabled = it }
         bindSwitch(R.id.switch_autocorrect, prefs.autocorrectEnabled) { prefs.autocorrectEnabled = it }

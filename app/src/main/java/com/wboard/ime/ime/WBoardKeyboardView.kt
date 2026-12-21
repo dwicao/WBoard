@@ -1,17 +1,27 @@
 package com.wboard.ime.ime
 
 import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
+import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.VibrationEffect
+import android.os.Vibrator
 import android.util.AttributeSet
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
+import android.view.SoundEffectConstants
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityNodeProvider
+import com.wboard.ime.R
 import com.wboard.ime.ui.KeyboardTheme
 import kotlin.math.abs
 
@@ -49,16 +59,26 @@ class WBoardKeyboardView @JvmOverloads constructor(
     private var heightScale: Float = 1.0f
     private var keyPopupEnabled: Boolean = true
     private var hapticsEnabled: Boolean = true
+    private var hapticIntensityMs: Int = 22
+    private var keySoundEnabled: Boolean = false
     private var enterLabel: String = "↵"
 
-    private val density = resources.displayMetrics.density
+    // Live-read so display/font-scale changes after construction are
+    // picked up on the next layout instead of staying stale until the
+    // IME process restarts.
+    private val density: Float
+        get() = resources.displayMetrics.density
     private val keyBoxes = ArrayList<KeyBox>(52)
+
+    private val vibrator: Vibrator? by lazy {
+        context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+    }
 
     private var activePointerId: Int = MotionEvent.INVALID_POINTER_ID
     private var pressedKey: KeyBox? = null
     private var spaceSwipeActive: Boolean = false
     private var spaceSwipeAnchorX: Float = 0f
-    private val spaceStepPx = 14f * density
+    private var spaceStepPx = 14f * density
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
 
     // Long-press popup state
@@ -94,6 +114,28 @@ class WBoardKeyboardView @JvmOverloads constructor(
     private val popupBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = 1.1f * density
+    }
+
+    init {
+        isImportantForAccessibility = View.IMPORTANT_YES
+        refreshDensityPaints()
+    }
+
+    private fun refreshDensityPaints() {
+        spaceStepPx = 14f * density
+        hintPaint.textSize = 9.5f * density
+        microIconPaint.strokeWidth = 1.25f * density
+        popupBorderPaint.strokeWidth = 1.1f * density
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        refreshDensityPaints()
+        requestLayout()
+        if (width > 0 && height > 0) {
+            layoutKeys(width, height)
+        }
+        invalidate()
     }
 
     private val tempRect = RectF()
@@ -151,7 +193,9 @@ class WBoardKeyboardView @JvmOverloads constructor(
         heightScale: Float,
         keyPopupEnabled: Boolean,
         hapticsEnabled: Boolean,
-        enterLabel: String
+        enterLabel: String,
+        hapticIntensityMs: Int = 22,
+        keySoundEnabled: Boolean = false
     ) {
         val heightChanged = this.showNumberRow != showNumberRow || this.heightScale != heightScale
         val modeChanged = this.mode != mode
@@ -169,6 +213,8 @@ class WBoardKeyboardView @JvmOverloads constructor(
         this.keyPopupEnabled = keyPopupEnabled
         this.hapticsEnabled = hapticsEnabled
         this.enterLabel = enterLabel
+        this.hapticIntensityMs = hapticIntensityMs
+        this.keySoundEnabled = keySoundEnabled
 
         if (heightChanged) {
             requestLayout()
@@ -178,6 +224,11 @@ class WBoardKeyboardView @JvmOverloads constructor(
         }
         if (visualChanged) {
             invalidate()
+        }
+        if (modeChanged) {
+            // Virtual view ids are positional: their labels change with
+            // the mode, so tell accessibility services to re-read.
+            sendAccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED)
         }
     }
 
@@ -547,6 +598,9 @@ class WBoardKeyboardView @JvmOverloads constructor(
         pressedKey = hit
         if (hit != null) {
             performHapticIfEnabled()
+            if (keySoundEnabled) {
+                playSoundEffect(SoundEffectConstants.CLICK)
+            }
             when {
                 // Shift toggles immediately on touch-down for zero-lag responsiveness.
                 hit.spec.code == KeyCode.SHIFT -> {
@@ -636,11 +690,98 @@ class WBoardKeyboardView @JvmOverloads constructor(
     }
 
     private fun performHapticIfEnabled() {
-        if (hapticsEnabled) {
+        if (!hapticsEnabled) return
+        val vib = vibrator
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && vib != null && vib.hasVibrator()) {
+            runCatching {
+                vib.vibrate(
+                    VibrationEffect.createOneShot(
+                        hapticIntensityMs.toLong().coerceAtLeast(1L),
+                        VibrationEffect.DEFAULT_AMPLITUDE
+                    )
+                )
+            }
+        } else {
             performHapticFeedback(
                 HapticFeedbackConstants.KEYBOARD_TAP,
                 HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING
             )
+        }
+    }
+
+    // --- Accessibility -------------------------------------------------
+    // The keys are drawn on Canvas, so expose one virtual view per key
+    // with its bounds and spoken label; ACTION_CLICK commits the key
+    // exactly like a tap (TalkBack double-tap).
+
+    private fun accessibilityLabelFor(spec: KeySpec): String = when (spec.code) {
+        KeyCode.SHIFT -> context.getString(R.string.a11y_key_shift)
+        KeyCode.BACKSPACE -> context.getString(R.string.a11y_key_backspace)
+        KeyCode.SPACE -> context.getString(R.string.a11y_key_space)
+        KeyCode.MODE_SYMBOLS -> context.getString(R.string.a11y_key_symbols)
+        KeyCode.MODE_ALPHA -> context.getString(R.string.a11y_key_alpha)
+        KeyCode.MODE_MORE_SYMBOLS -> context.getString(R.string.a11y_key_more_symbols)
+        KeyCode.MODE_EMOJI -> context.getString(R.string.a11y_key_emoji)
+        else -> resolveLabel(spec)
+    }
+
+    override fun getAccessibilityNodeProvider(): AccessibilityNodeProvider {
+        return object : AccessibilityNodeProvider() {
+            override fun createAccessibilityNodeInfo(virtualViewId: Int): AccessibilityNodeInfo? {
+                val box = keyBoxes.getOrNull(virtualViewId) ?: return null
+                val info = AccessibilityNodeInfo.obtain(
+                    this@WBoardKeyboardView, virtualViewId
+                )
+                info.setBoundsInParent(
+                    android.graphics.Rect(
+                        box.rect.left.toInt(),
+                        box.rect.top.toInt(),
+                        box.rect.right.toInt(),
+                        box.rect.bottom.toInt()
+                    )
+                )
+                info.className = android.widget.Button::class.java.name
+                info.isClickable = true
+                info.isEnabled = this@WBoardKeyboardView.isEnabled
+                val label = accessibilityLabelFor(box.spec)
+                info.text = label
+                info.contentDescription = label
+                return info
+            }
+
+            override fun findAccessibilityNodeInfosByText(
+                text: String?,
+                virtualViewIds: MutableList<AccessibilityNodeInfo>?
+            ): MutableList<AccessibilityNodeInfo> {
+                val out = ArrayList<AccessibilityNodeInfo>()
+                if (!text.isNullOrEmpty()) {
+                    for (i in keyBoxes.indices) {
+                        val label = accessibilityLabelFor(keyBoxes[i].spec)
+                        if (label.contains(text, ignoreCase = true)) {
+                            createAccessibilityNodeInfo(i)?.let { out.add(it) }
+                        }
+                    }
+                }
+                return out
+            }
+
+            override fun performAction(
+                virtualViewId: Int,
+                action: Int,
+                arguments: Bundle?
+            ): Boolean {
+                if (action != AccessibilityNodeInfo.ACTION_CLICK) return false
+                val box = keyBoxes.getOrNull(virtualViewId) ?: return false
+                if (box.spec.code == KeyCode.SHIFT) {
+                    listener?.onKeyInput(KeyCode.SHIFT, null)
+                } else {
+                    commitKey(box)
+                }
+                return true
+            }
+
+            override fun getVirtualViewIds(): LongArray =
+                LongArray(keyBoxes.size) { it.toLong() }
         }
     }
 

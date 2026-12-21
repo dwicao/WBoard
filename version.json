@@ -1,13 +1,15 @@
 {
-  "version": "1.1.0",
-  "versionCode": 11,
-  "apkUrl": "https://github.com/dwicao/WBoard/releases/download/v1.1.0/WBoard-v1.1.0-release.apk",
+  "version": "1.2.0",
+  "versionCode": 12,
+  "apkUrl": "https://github.com/dwicao/WBoard/releases/download/v1.2.0/WBoard-v1.2.0-release.apk",
   "sizeBytes": 0,
   "sha256": "",
   "releasedAt": "2026-12-21",
   "notes": [
-    "Prediksi kata berikutnya jauh lebih akurat: korpus bigram diperluas dari 508 menjadi 5.168 pasangan (126 -> 188 kata konteks, plus produk sistematis subjek/modal/kata sifat), singkatan baru (bsok, lgsg, cm, otw, hbd, gws, dll), dan ratusan kata sehari-hari yang sebelumnya tertimbun di frekuensi terendah kini di-ranking dengan benar",
-    "Konteks dua kata (trigram): prediksi kini memakai dua kata sebelumnya (mis. \"terima kasih\" -> \"banyak\", \"aku mau\" -> \"pergi\") lewat korpus trigram baru, dan daftar fallback kata pembuka/konektor diperluas dari 3 menjadi 15 kata",
-    "Kosakata modern & gaul baru: promo, ojol, trending, skincare, smartwatch, staycation, rebahan, plus nama kota Indonesia, kuliner, istilah agama, profesi, dan bentuk-bentuk kata kerja turunan umum"
+    "Audit menyeluruh v1.2.0: tombol 'Hapus kata yang dipelajari' kini benar-benar menghapus — engine di memori dibangun ulang seketika (kata yang dibersihkan berhenti muncul sebagai saran), toggle belajar kata langsung memuat/melepas leksikon tanpa restart IME",
+    "Fallback anti-crash: jika lib Rust gagal dimuat, keyboard tetap tampil dengan tema & layout bawaan Kotlin — tidak crash-loop lagi. CONSTANTS privacy diperbaiki (TYPE_MASK_FLAGS) dan diverifikasi terhadap dokumentasi Android",
+    "Fitur baru: halaman emoji (tombol 😀 di halaman simbol), strip saran berhalaman (› untuk kandidat berikutnya), clipboard bisa disematkan (📌) dan panel tetap terbuka setelah tempel, suara tombol, intensitas getar, mode satu tangan, tinggi keyboard per-aplikasi (seret tepi atas strip), dan dukungan TalkBack penuh",
+    "Performa & kualitas: korpus bigram dipangkas ke 10 pasangan teratas per kata konteks (ekor produk-silang tak terjangkau dibuang, 5.168→1.341 baris, prediksi teratas tidak berubah), inferensi Whisper arm64 memakai kernel KleidiAI, unduhan terverifikasi kini memakai satu util bersama",
+    "Keamanan & CI: riwayat clipboard default OFF (deteksi klip sensitif butuh Android 13+), CI kini memin-pin semua GitHub Actions by SHA dengan Dependabot, gate rustfmt/clippy/audit, pemeriksaan paritas simbol JNI, Cargo.lock terkunci, dan checksum distribusi Gradle"
   ]
 }

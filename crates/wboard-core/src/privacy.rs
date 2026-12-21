@@ -4,7 +4,7 @@
 // android.text.InputType
 pub const TYPE_MASK_CLASS: i32 = 0x0000_000F;
 pub const TYPE_MASK_VARIATION: i32 = 0x0000_0FF0;
-pub const TYPE_MASK_FLAGS: i32 = 0x0FFF_0000;
+pub const TYPE_MASK_FLAGS: i32 = 0x00FF_F000;
 pub const TYPE_CLASS_TEXT: i32 = 0x01;
 pub const TYPE_CLASS_NUMBER: i32 = 0x02;
 pub const TYPE_CLASS_PHONE: i32 = 0x03;
@@ -141,6 +141,33 @@ mod tests {
 
     fn eval(input_type: i32, ime_options: i32) -> FieldPolicy {
         evaluate(true, input_type, ime_options, 0, false, "")
+    }
+
+    #[test]
+    fn mirrored_android_constants_match_documented_values() {
+        // Values verified against the Android SDK documentation for
+        // android.text.InputType / android.view.inputmethod.EditorInfo.
+        assert_eq!(TYPE_MASK_CLASS, 0x0000_000F);
+        assert_eq!(TYPE_MASK_VARIATION, 0x0000_0FF0);
+        assert_eq!(TYPE_MASK_FLAGS, 0x00FF_F000);
+        assert_eq!(TYPE_TEXT_FLAG_NO_SUGGESTIONS, 0x0008_0000);
+        assert_eq!(TYPE_TEXT_VARIATION_WEB_PASSWORD, 0xE0);
+        assert_eq!(IME_MASK_ACTION, 0xFF);
+        assert_eq!(IME_FLAG_NO_PERSONALIZED_LEARNING, 0x0100_0000);
+        assert_eq!(IME_FLAG_NO_ENTER_ACTION, 0x4000_0000);
+        // Every text flag we test for must live inside TYPE_MASK_FLAGS,
+        // otherwise `input_type & TYPE_MASK_FLAGS` would silently drop it.
+        assert_ne!(TYPE_TEXT_FLAG_NO_SUGGESTIONS & TYPE_MASK_FLAGS, 0);
+        assert_ne!(TYPE_TEXT_FLAG_MULTI_LINE & TYPE_MASK_FLAGS, 0);
+        assert_eq!(TYPE_TEXT_FLAG_NO_SUGGESTIONS & !TYPE_MASK_FLAGS, 0);
+    }
+
+    #[test]
+    fn no_suggestions_flag_disables_predictions() {
+        let policy = eval(TYPE_CLASS_TEXT | TYPE_TEXT_FLAG_NO_SUGGESTIONS, 0);
+        assert!(!policy.allow_predictions);
+        assert!(!policy.allow_autocorrect);
+        assert!(policy.allow_learning);
     }
 
     #[test]

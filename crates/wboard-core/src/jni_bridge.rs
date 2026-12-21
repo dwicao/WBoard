@@ -10,12 +10,12 @@ use jni::sys;
 use jni::JNIEnv;
 
 use crate::audio;
-use crate::clipboard::ClipboardHistoryStore;
+use crate::clipboard::{self, ClipboardHistoryStore};
 use crate::device;
 use crate::enter;
 use crate::layouts::{self, KeyboardMode};
 use crate::lexicon;
-use crate::prefs::{HeightPresetKey, ThemeModeKey};
+use crate::prefs::{HeightPresetKey, HapticIntensityKey, OneHandedModeKey, ThemeModeKey};
 use crate::prediction::IndonesianPredictionEngine;
 use crate::privacy;
 use crate::theme::{KeyboardTheme, ThemeMode};
@@ -32,8 +32,19 @@ fn rust_string(env: &mut JNIEnv, value: &JString) -> String {
 }
 
 fn java_string<'local>(env: &mut JNIEnv<'local>, value: &str) -> JString<'local> {
-    env.new_string(value)
-        .unwrap_or_else(|_| env.new_string("").expect("empty JString"))
+    // Never panic across the JNI boundary (panic = abort the IME
+    // process): degrade to an empty / null string instead.
+    match env.new_string(value) {
+        Ok(s) => s,
+        Err(_) => match env.new_string("") {
+            Ok(s) => s,
+            Err(_) => JString::from(sys::null_mut()),
+        },
+    }
+}
+
+fn catch_packed<F: FnOnce() -> String>(f: F) -> String {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or_default()
 }
 
 fn byte_array(env: &mut JNIEnv, array: &JByteArray) -> Vec<u8> {
@@ -64,9 +75,10 @@ fn short_array(env: &mut JNIEnv, array: &JShortArray) -> Vec<i16> {
 }
 
 fn int_array_result<'local>(env: &mut JNIEnv<'local>, values: &[i32]) -> JIntArray<'local> {
-    let array = env
-        .new_int_array(values.len() as i32)
-        .expect("new_int_array");
+    let array = match env.new_int_array(values.len() as i32) {
+        Ok(array) => array,
+        Err(_) => return JIntArray::from(sys::null_mut()),
+    };
     if !values.is_empty() {
         let _ = env.set_int_array_region(&array, 0, values);
     }
@@ -74,9 +86,10 @@ fn int_array_result<'local>(env: &mut JNIEnv<'local>, values: &[i32]) -> JIntArr
 }
 
 fn float_array_result<'local>(env: &mut JNIEnv<'local>, values: &[f32]) -> JFloatArray<'local> {
-    let array = env
-        .new_float_array(values.len() as i32)
-        .expect("new_float_array");
+    let array = match env.new_float_array(values.len() as i32) {
+        Ok(array) => array,
+        Err(_) => return JFloatArray::from(sys::null_mut()),
+    };
     if !values.is_empty() {
         let _ = env.set_float_array_region(&array, 0, values);
     }
@@ -154,6 +167,55 @@ pub extern "system" fn Java_com_wboard_ime_bridge_WBoardRust_nativeHeightScale<'
     ordinal: sys::jint,
 ) -> sys::jfloat {
     HeightPresetKey::from_ordinal(ordinal).scale()
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_wboard_ime_bridge_WBoardRust_nativeHapticFromKey<'local>(
+    mut env: JNIEnv<'local>,
+    _this: JObject<'local>,
+    key: JString<'local>,
+) -> sys::jint {
+    let key = rust_string(&mut env, &key);
+    HapticIntensityKey::from_key(&key) as i32
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_wboard_ime_bridge_WBoardRust_nativeHapticKey<'local>(
+    mut env: JNIEnv<'local>,
+    _this: JObject<'local>,
+    ordinal: sys::jint,
+) -> JString<'local> {
+    let key = HapticIntensityKey::from_ordinal(ordinal).key();
+    java_string(&mut env, key)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_wboard_ime_bridge_WBoardRust_nativeHapticDurationMs<'local>(
+    _env: JNIEnv<'local>,
+    _this: JObject<'local>,
+    ordinal: sys::jint,
+) -> sys::jint {
+    HapticIntensityKey::from_ordinal(ordinal).duration_ms()
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_wboard_ime_bridge_WBoardRust_nativeOneHandedFromKey<'local>(
+    mut env: JNIEnv<'local>,
+    _this: JObject<'local>,
+    key: JString<'local>,
+) -> sys::jint {
+    let key = rust_string(&mut env, &key);
+    OneHandedModeKey::from_key(&key) as i32
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_wboard_ime_bridge_WBoardRust_nativeOneHandedKey<'local>(
+    mut env: JNIEnv<'local>,
+    _this: JObject<'local>,
+    ordinal: sys::jint,
+) -> JString<'local> {
+    let key = OneHandedModeKey::from_ordinal(ordinal).key();
+    java_string(&mut env, key)
 }
 
 // --- Layouts / enter / privacy ----------------------------------------------
@@ -370,7 +432,7 @@ pub extern "system" fn Java_com_wboard_ime_bridge_WBoardRust_nativePredictionSug
     let composing = rust_string(&mut env, &composing);
     let previous_word = rust_string(&mut env, &previous_word);
     let previous_previous_word = rust_string(&mut env, &previous_previous_word);
-    let packed = match engine_from(handle) {
+    let packed = catch_packed(|| match engine_from(handle) {
         Some(engine) => {
             let engine = engine.lock().unwrap_or_else(|p| p.into_inner());
             let previous_ref = if previous_word.is_empty() {
@@ -406,7 +468,7 @@ pub extern "system" fn Java_com_wboard_ime_bridge_WBoardRust_nativePredictionSug
             parts.join(&SEP.to_string())
         }
         None => String::new(),
-    };
+    });
     java_string(&mut env, &packed)
 }
 
@@ -472,7 +534,7 @@ pub extern "system" fn Java_com_wboard_ime_bridge_WBoardRust_nativeClipboardItem
     let packed = match clipboard_from(handle) {
         Some(store) => {
             let store = store.lock().unwrap_or_else(|p| p.into_inner());
-            store.items().join(&SEP.to_string())
+            clipboard::pack_items(&store.items(), store.pinned_set())
         }
         None => String::new(),
     };
@@ -492,6 +554,23 @@ pub extern "system" fn Java_com_wboard_ime_bridge_WBoardRust_nativeClipboardRemo
     let text = rust_string(&mut env, &text);
     let mut store = store.lock().unwrap_or_else(|p| p.into_inner());
     store.remove(&text);
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_wboard_ime_bridge_WBoardRust_nativeClipboardTogglePin<
+    'local,
+>(
+    mut env: JNIEnv<'local>,
+    _this: JObject<'local>,
+    handle: sys::jlong,
+    text: JString<'local>,
+) -> sys::jboolean {
+    let Some(store) = clipboard_from(handle) else {
+        return 0;
+    };
+    let text = rust_string(&mut env, &text);
+    let mut store = store.lock().unwrap_or_else(|p| p.into_inner());
+    store.toggle_pin(&text) as sys::jboolean
 }
 
 #[no_mangle]
@@ -577,6 +656,14 @@ pub extern "system" fn Java_com_wboard_ime_bridge_WBoardRust_nativeEvaluateDevic
         report.max_supported_model.id()
     );
     java_string(&mut env, &packed)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_wboard_ime_bridge_WBoardRust_nativeModelVariants<'local>(
+    mut env: JNIEnv<'local>,
+    _this: JObject<'local>,
+) -> JString<'local> {
+    java_string(&mut env, &device::pack_model_variants())
 }
 
 #[no_mangle]

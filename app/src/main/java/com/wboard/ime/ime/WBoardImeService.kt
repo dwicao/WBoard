@@ -13,6 +13,7 @@ import android.os.Handler
 import android.os.Looper
 import android.text.InputType
 import android.util.Log
+import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
@@ -33,8 +34,7 @@ import com.wboard.ime.privacy.PrivacyGuard
 import com.wboard.ime.ui.KeyboardTheme
 import com.wboard.ime.ui.MainActivity
 import com.wboard.ime.ui.SettingsActivity
-import com.wboard.ime.voice.IndonesianVoiceController
-import com.wboard.ime.voice.VoiceResultBridge
+import com.wboard.ime.voice.MicPermission
 import com.wboard.ime.voice.WhisperModelManager
 import com.wboard.ime.voice.WhisperVoiceController
 import java.util.concurrent.Executors
@@ -76,6 +76,14 @@ class WBoardImeService : InputMethodService(),
     private var lastSpaceTapTime: Long = 0L
     private var voiceIsOnDevice: Boolean = false
 
+    // Learned-word live-sync state (see syncLearnState).
+    @Volatile
+    private var engineReady: Boolean = false
+    private var learnWordsLoaded: Boolean = false
+    private var lastSeenClearedAt: Long = 0L
+    private var currentPackage: String? = null
+    private var activeHeightScale: Float? = null
+
     private val prefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
         mainHandler.post { applyPreferencesAndTheme() }
     }
@@ -88,6 +96,7 @@ class WBoardImeService : InputMethodService(),
         super.onCreate()
         prefs = WBoardPrefs(this)
         prefs.registerListener(prefListener)
+        lastSeenClearedAt = prefs.learnedClearedAt
         userLexiconStore = UserLexiconStore(this)
         predictionEngine = IndonesianPredictionEngine()
         voiceController = WhisperVoiceController(this, this)
@@ -112,10 +121,13 @@ class WBoardImeService : InputMethodService(),
             if (prefs.learnWordsLocally) {
                 runCatching {
                     predictionEngine.setUserWords(userLexiconStore.load())
+                }.onSuccess {
+                    learnWordsLoaded = true
                 }.onFailure { err ->
                     Log.e(TAG, "Failed to load local user lexicon", err)
                 }
             }
+            engineReady = true
             mainHandler.post { refreshSuggestions() }
         }
     }
@@ -183,6 +195,8 @@ class WBoardImeService : InputMethodService(),
     override fun onStartInputView(attribute: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(attribute, restarting)
         fieldPolicy = PrivacyGuard.evaluate(attribute)
+        currentPackage = attribute?.packageName
+        activeHeightScale = currentPackage?.let { prefs.heightScaleForPackage(it) }
         composingWord.setLength(0)
         lastAutoCorrected = null
         lastAutoCommitCandidate = null
@@ -192,13 +206,6 @@ class WBoardImeService : InputMethodService(),
             KeyboardMode.NUMERIC
         } else {
             KeyboardMode.ALPHA
-        }
-
-        VoiceResultBridge.consumePending()?.let { voiceText ->
-            if (!fieldPolicy.isPasswordOrSensitive) {
-                val needsSpace = !voiceText.endsWith("\n") && !voiceText.endsWith(" ")
-                currentInputConnection?.commitText(if (needsSpace) "$voiceText " else voiceText, 1)
-            }
         }
 
         extractPreviousWordFromCursor()
@@ -288,6 +295,11 @@ class WBoardImeService : InputMethodService(),
             KeyCode.MODE_MORE_SYMBOLS -> {
                 if (composingWord.isNotEmpty()) commitComposingRaw()
                 currentMode = KeyboardMode.MORE_SYMBOLS
+                refreshKeyboardView()
+            }
+            KeyCode.MODE_EMOJI -> {
+                if (composingWord.isNotEmpty()) commitComposingRaw()
+                currentMode = KeyboardMode.EMOJI
                 refreshKeyboardView()
             }
             KeyCode.MODE_ALPHA -> {
@@ -384,7 +396,7 @@ class WBoardImeService : InputMethodService(),
             voiceController.stopAndTranscribe()
             return
         }
-        if (!IndonesianVoiceController.hasAudioPermission(this)) {
+        if (!MicPermission.hasAudioPermission(this)) {
             val intent = Intent(this, MainActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 putExtra(MainActivity.EXTRA_REQUEST_MIC, true)
@@ -423,7 +435,8 @@ class WBoardImeService : InputMethodService(),
         val ic = currentInputConnection ?: return
         commitComposingRaw()
         ic.commitText(text, 1)
-        setClipboardOpen(false)
+        // Panel stays open so several clips can be pasted in a row;
+        // the user closes it explicitly (ABC / long-press ?123).
         extractPreviousWordFromCursor()
         updateAutoCapitalization()
         refreshKeyboardView()
@@ -432,7 +445,21 @@ class WBoardImeService : InputMethodService(),
 
     override fun onClipDelete(text: String) {
         clipboardStore.remove(text)
-        clipboardPanel?.setClips(clipboardStore.items())
+        clipboardPanel?.setClips(clipboardStore.itemsDetailed())
+    }
+
+    override fun onClipPinToggle(text: String) {
+        clipboardStore.togglePin(text)
+        clipboardPanel?.setClips(clipboardStore.itemsDetailed())
+    }
+
+    override fun onStripHeightDrag(deltaYPx: Float) {
+        val current = activeHeightScale ?: prefs.heightPreset.scale
+        val updated = (current - deltaYPx * 0.0015f).coerceIn(0.75f, 1.35f)
+        if (updated == activeHeightScale) return
+        activeHeightScale = updated
+        currentPackage?.let { prefs.setHeightScaleForPackage(it, updated) }
+        refreshKeyboardView()
     }
 
     override fun onClipboardClearAll() {
@@ -483,9 +510,9 @@ class WBoardImeService : InputMethodService(),
         }
     }
 
-    private fun currentClipboardDisplayList(): List<String> {
+    private fun currentClipboardDisplayList(): List<ClipboardHistoryStore.Item> {
         if (prefs.clipboardHistoryEnabled) {
-            return clipboardStore.items()
+            return clipboardStore.itemsDetailed()
         }
         val cm = clipboardManager ?: return emptyList()
         val clip = runCatching { cm.primaryClip }.getOrNull() ?: return emptyList()
@@ -495,7 +522,11 @@ class WBoardImeService : InputMethodService(),
             return emptyList()
         }
         val text = clip.getItemAt(0)?.coerceToText(this)?.toString()?.takeIf { it.isNotBlank() }
-        return if (text != null) listOf(text) else emptyList()
+        return if (text != null) {
+            listOf(ClipboardHistoryStore.Item(text, isPinned = false))
+        } else {
+            emptyList()
+        }
     }
 
     private fun openSettings() {
@@ -805,6 +836,39 @@ class WBoardImeService : InputMethodService(),
             else -> false
         }
 
+    /**
+     * Keeps the in-memory engine in step with the learned-words file
+     * and the learn toggle:
+     * - a Settings wipe (learnedClearedAt bump) rebuilds the engine
+     *   immediately, so cleared words stop surfacing in-session;
+     * - enabling learning loads the file now (not at next IME restart);
+     * - disabling learning unloads immediately.
+     * Idempotent; safe to call from every preference application.
+     */
+    private fun syncLearnState() {
+        if (!engineReady) return
+        val clearedAt = prefs.learnedClearedAt
+        if (clearedAt != lastSeenClearedAt) {
+            lastSeenClearedAt = clearedAt
+            predictionEngine.clearUserWords()
+            learnWordsLoaded = false
+        }
+        if (prefs.learnWordsLocally && !learnWordsLoaded) {
+            learnWordsLoaded = true
+            bgExecutor.execute {
+                runCatching {
+                    predictionEngine.setUserWords(userLexiconStore.load())
+                }.onFailure { err ->
+                    Log.e(TAG, "Failed to load local user lexicon", err)
+                }
+                mainHandler.post { refreshSuggestions() }
+            }
+        } else if (!prefs.learnWordsLocally && learnWordsLoaded) {
+            learnWordsLoaded = false
+            predictionEngine.clearUserWords()
+        }
+    }
+
     private fun maybeLearnWord(word: String) {
         if (!prefs.learnWordsLocally || !fieldPolicy.allowLearning) return
         val clean = word.trim()
@@ -830,7 +894,8 @@ class WBoardImeService : InputMethodService(),
         val res = predictionEngine.suggest(
             composing = composingWord.toString(),
             previousWord = previousWord,
-            maxResults = 3,
+            // Two pages of three: the strip pages through these with ›.
+            maxResults = 6,
             enableShorthand = prefs.shorthandExpansionEnabled,
             enableAutocorrect = prefs.autocorrectEnabled && fieldPolicy.allowAutocorrect,
             previousPreviousWord = previousPreviousWord
@@ -857,6 +922,32 @@ class WBoardImeService : InputMethodService(),
             }
         }
         refreshKeyboardView()
+        applyOneHandedMode()
+        syncLearnState()
+    }
+
+    /**
+     * One-handed mode: shrink the input view to 82% width and hug the
+     * left/right edge (the IME window frame owns the remaining space).
+     */
+    private fun applyOneHandedMode() {
+        val container = rootContainer ?: return
+        val params = container.layoutParams as? FrameLayout.LayoutParams ?: return
+        when (prefs.oneHandedMode) {
+            WBoardPrefs.OneHandedMode.OFF -> {
+                params.width = android.view.ViewGroup.LayoutParams.MATCH_PARENT
+                params.gravity = Gravity.BOTTOM
+            }
+            WBoardPrefs.OneHandedMode.LEFT -> {
+                params.width = (resources.displayMetrics.widthPixels * 0.82f).toInt()
+                params.gravity = Gravity.BOTTOM or Gravity.START
+            }
+            WBoardPrefs.OneHandedMode.RIGHT -> {
+                params.width = (resources.displayMetrics.widthPixels * 0.82f).toInt()
+                params.gravity = Gravity.BOTTOM or Gravity.END
+            }
+        }
+        container.layoutParams = params
     }
 
     /**
@@ -887,10 +978,12 @@ class WBoardImeService : InputMethodService(),
                 mode = currentMode,
                 shiftState = shiftState,
                 showNumberRow = prefs.showNumberRow,
-                heightScale = prefs.heightPreset.scale,
+                heightScale = activeHeightScale ?: prefs.heightPreset.scale,
                 keyPopupEnabled = prefs.keyPopupEnabled,
                 hapticsEnabled = prefs.hapticFeedbackEnabled,
-                enterLabel = resolveEnterLabel(currentInputEditorInfo)
+                enterLabel = resolveEnterLabel(currentInputEditorInfo),
+                hapticIntensityMs = prefs.hapticIntensity.durationMs,
+                keySoundEnabled = prefs.keySoundEnabled
             )
         }
     }
