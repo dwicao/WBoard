@@ -25,9 +25,10 @@ use crate::voice_post;
 const SEP: char = '\u{1F}';
 
 fn rust_string(env: &mut JNIEnv, value: &JString) -> String {
-    env.get_string(value)
-        .map(|js| (*js).to_owned())
-        .unwrap_or_default()
+    match env.get_string(value) {
+        Ok(js) => js.into(),
+        Err(_) => String::new(),
+    }
 }
 
 fn java_string<'local>(env: &mut JNIEnv<'local>, value: &str) -> JString<'local> {
