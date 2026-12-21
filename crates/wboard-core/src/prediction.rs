@@ -1536,11 +1536,7 @@ mod tests {
     #[test]
     fn unigram_backoff_tier_covers_unknown_context() {
         let mut mini = IndonesianPredictionEngine::new();
-        mini.load_from_texts(
-            "kuda\t9999\nsapi\t9000\nzebra\t8000\n",
-            Some(""),
-            Some(""),
-        );
+        mini.load_from_texts("kuda\t9999\nsapi\t9000\nzebra\t8000\n", Some(""), Some(""));
         // "zebra" is in the lexicon but has no bigram followers: the
         // unigram-prior tier supplies frequency-ranked candidates.
         let res = mini.suggest("", Some("zebra"), 3, true, true);
