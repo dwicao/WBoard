@@ -200,10 +200,7 @@ fn prediction_accuracy_and_coverage_on_held_out_set() {
     }
     // --- Typo-heavy latency: adjacent-swap typos of long words drive
     // the fuzzy path (full bucket scans) the hardest. ---
-    let long_words: Vec<&String> = words
-        .iter()
-        .filter(|w| w.chars().count() >= 7)
-        .collect();
+    let long_words: Vec<&String> = words.iter().filter(|w| w.chars().count() >= 7).collect();
     let stride = (long_words.len() / 300).max(1);
     let mut fuzzy_times: Vec<Duration> = Vec::new();
     for (idx, word) in long_words.iter().enumerate() {
