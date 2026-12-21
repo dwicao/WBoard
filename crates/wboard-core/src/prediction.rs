@@ -925,7 +925,10 @@ impl IndonesianPredictionEngine {
         let node = &mut self.nodes[node_idx];
         if is_new {
             node.word = Some(word.to_string());
-            node.base_freq = freq;
+            // base_freq intentionally left 0 here: only the unigram load
+            // path sets it (via the returned index), marking dictionary
+            // words. Learned-only inserts keep base_freq == 0 so wipe
+            // removes their terminal instead of "restoring" them.
         }
         node.freq = freq;
 
