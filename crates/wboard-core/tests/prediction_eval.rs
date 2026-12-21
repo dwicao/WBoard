@@ -21,6 +21,16 @@ const NEXTWORD2_TOP1_MIN: f64 = 0.033;
 const NEXTWORD2_TOP3_MIN: f64 = 0.084;
 const COMPLETION_TOP3_MIN: f64 = 0.465;
 
+// Timing budgets (debug-profile CI numbers; generous headroom over
+// measured values for shared-runner noise — regression tripwires, not
+// targets). Measured baseline -> after perf steps: load 294ms -> 169ms,
+// suggest mean 376us -> ~260us, fuzzy mean 29.0ms -> ~18-19ms.
+const LOAD_MS_MAX: u128 = 600;
+const SUGGEST_MEAN_US_MAX: f64 = 800.0;
+const SUGGEST_P95_US_MAX: f64 = 800.0;
+const FUZZY_MEAN_US_MAX: f64 = 40000.0;
+const FUZZY_P95_US_MAX: f64 = 70000.0;
+
 fn bundled_engine() -> (IndonesianPredictionEngine, Duration) {
     let base = concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -309,5 +319,28 @@ fn prediction_accuracy_and_coverage_on_held_out_set() {
     assert!(
         completion_top3 >= COMPLETION_TOP3_MIN,
         "completion top3 {completion_top3:.4} below ratchet {COMPLETION_TOP3_MIN:.4}"
+    );
+
+    // Timing budgets (see constants; generous on purpose for CI noise).
+    assert!(
+        load_time.as_millis() <= LOAD_MS_MAX,
+        "corpus load {}ms above budget {LOAD_MS_MAX}ms",
+        load_time.as_millis()
+    );
+    assert!(
+        s_mean <= SUGGEST_MEAN_US_MAX,
+        "suggest mean {s_mean:.0}us above budget {SUGGEST_MEAN_US_MAX:.0}us"
+    );
+    assert!(
+        s_p95 <= SUGGEST_P95_US_MAX,
+        "suggest p95 {s_p95:.0}us above budget {SUGGEST_P95_US_MAX:.0}us"
+    );
+    assert!(
+        f_mean <= FUZZY_MEAN_US_MAX,
+        "fuzzy mean {f_mean:.0}us above budget {FUZZY_MEAN_US_MAX:.0}us"
+    );
+    assert!(
+        f_p95 <= FUZZY_P95_US_MAX,
+        "fuzzy p95 {f_p95:.0}us above budget {FUZZY_P95_US_MAX:.0}us"
     );
 }
