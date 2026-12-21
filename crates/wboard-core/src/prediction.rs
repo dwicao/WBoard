@@ -555,7 +555,8 @@ impl IndonesianPredictionEngine {
         let follower_freq = self.follower_freq_for(previous_word, previous_previous_word);
 
         // 2. Best-First Top-K prefix completions from Trie
-        let exact_known = self.find_terminal(&lower).is_some() || self.user_words.contains_key(&lower);
+        let exact_known =
+            self.find_terminal(&lower).is_some() || self.user_words.contains_key(&lower);
         let prefix_candidates = self.collect_prefix_best_first(&lower, 48);
         // Stable sort: exact match first, then effective freq + bigram
         // boost. Scores are precomputed once per candidate — the old
