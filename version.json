@@ -1,11 +1,12 @@
 {
-  "version": "1.3.1",
-  "versionCode": 17,
-  "apkUrl": "https://github.com/dwicao/WBoard/releases/download/v1.3.1/WBoard-v1.3.1-release.apk",
+  "version": "1.3.2",
+  "versionCode": 18,
+  "apkUrl": "https://github.com/dwicao/WBoard/releases/download/v1.3.2/WBoard-v1.3.2-release.apk",
   "sizeBytes": 0,
   "sha256": "",
   "releasedAt": "2026-12-21",
   "notes": [
+    "Perbaikan duplikasi teks saat keyboard mengecil/hilang: kata yang sedang diketik (mis. 'hallo') kini ter-commit tepat satu kali — sebelumnya menjadi 'hallohallo' di setiap hide karena commit ulang teks yang sudah diselesaikan editor. Jalur commit lain (pindah mode, voice, clipboard) tidak berubah",
     "Performa: audit menyeluruh + optimasi terukur lewat harness CI — waktu muat kamus turun 42% (294→169ms pada profil debug CI), latensi saran per ketukan turun ~30%, jalur koreksi typo 37% lebih cepat, dan memori engine menyusut (satu salinan tiap kata, dua tabel hash duplikat dihapus). Tulis data belajar kini di-debounce dan gambar tombol/strip memakai cache — tanpa perubahan perilaku, akurasi tetap dijaga ratchet CI",
     "Prediksi lebih akurat & coverage 100% terukur: harness evaluasi held-out kini menjaga mutu di CI (threshold tidak boleh turun). Hasil terukur di set evaluasi: top-1 kata berikutnya 2,83%→3,49%, konteks dua kata 2,62%→3,56%, completion top-3 46,88%→47,33%, dan strip saran tidak pernah kosong untuk konteks/prefix mana pun (sweep 58.908 kata)",
     "Belajar frasa pribadi: keyboard kini mempelajari pasangan kata dari ketikanmu sendiri (tersimpan hanya di perangkat dan ikut terhapus oleh tombol Hapus kata yang dipelajari), sehingga ungkapan yang sering kamu pakai muncul sebagai prediksi kata berikutnya. Korpus prediksi diperluas: konteks bigram 188→522 dan trigram 65→5.644, plus tier backoff prior-unigram untuk konteks langka",

@@ -223,7 +223,7 @@ class WBoardImeService : InputMethodService(),
         if (voiceController.isActive()) {
             voiceController.cancel()
         }
-        commitComposingRaw()
+        finishComposingOnce()
     }
 
     override fun onUpdateSelection(
@@ -778,6 +778,25 @@ class WBoardImeService : InputMethodService(),
         }
         lastShiftTapTime = now
         refreshKeyboardView()
+    }
+
+    /**
+     * Hide-time composing settlement. By the time the input view
+     * finishes, most editors have already finished the composing
+     * region (the text is committed plain text), so commitText(word)
+     * here would insert a second copy ("hallohallo") on every hide.
+     * finishComposingText commits an active region exactly once and
+     * is a harmless no-op when the region was already finished —
+     * either way the word lands exactly once.
+     */
+    private fun finishComposingOnce() {
+        if (composingWord.isNotEmpty()) {
+            val word = composingWord.toString()
+            currentInputConnection?.finishComposingText()
+            setPreviousWord(word.lowercase())
+            composingWord.setLength(0)
+            lastAutoCommitCandidate = null
+        }
     }
 
     private fun commitComposingRaw() {
