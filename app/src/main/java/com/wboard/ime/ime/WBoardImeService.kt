@@ -17,6 +17,7 @@ import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.ExtractedTextRequest
 import android.view.inputmethod.InputConnection
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -74,6 +75,8 @@ class WBoardImeService : InputMethodService(),
     private var previousPreviousWord: String? = null
     private var lastAutoCorrected: Pair<String, String>? = null
     private var lastAutoCommitCandidate: String? = null
+    private var lastSelStart: Int = -1
+    private var lastSelEnd: Int = -1
     private var lastShiftTapTime: Long = 0L
     private var lastSpaceTapTime: Long = 0L
     private var voiceIsOnDevice: Boolean = false
@@ -204,6 +207,8 @@ class WBoardImeService : InputMethodService(),
         composingWord.setLength(0)
         lastAutoCorrected = null
         lastAutoCommitCandidate = null
+        lastSelStart = attribute?.initialSelStart ?: -1
+        lastSelEnd = attribute?.initialSelEnd ?: -1
         setClipboardOpen(false)
 
         currentMode = if (fieldPolicy.preferNumericLayout) {
@@ -237,10 +242,14 @@ class WBoardImeService : InputMethodService(),
         super.onUpdateSelection(
             oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd
         )
+        lastSelStart = newSelStart
+        lastSelEnd = newSelEnd
         if (composingWord.isNotEmpty() && (newSelStart != candidatesEnd || newSelEnd != candidatesEnd)) {
             composingWord.setLength(0)
             lastAutoCommitCandidate = null
-            currentInputConnection?.finishComposingText()
+            if (candidatesStart >= 0 && candidatesEnd >= 0) {
+                currentInputConnection?.finishComposingText()
+            }
             extractPreviousWordFromCursor()
             refreshSuggestions()
         } else if (composingWord.isEmpty() && !voiceController.isActive()) {
@@ -602,11 +611,63 @@ class WBoardImeService : InputMethodService(),
     private fun handleTextInput(ic: InputConnection, str: String) {
         lastAutoCorrected = null
         val ch = str[0]
-        val isWordChar = ch.isLetter() && fieldPolicy.allowPredictions && prefs.predictionsEnabled
+        val isWordChar = ch.isLetter() && canComposePredictions()
 
         if (isWordChar) {
-            composingWord.append(str)
-            ic.setComposingText(composingWord.toString(), 1)
+            if (composingWord.isEmpty()) {
+                val snapshot = snapshotCursorContext(ic)
+                val beforeWasFull = snapshot != null && snapshot.before.length >= MAX_RECOMPOSE_CHARS
+                val wordIdx = if (snapshot != null &&
+                    snapshot.absSelStart >= 0 &&
+                    snapshot.absSelStart == snapshot.absSelEnd &&
+                    isCursorAtWordEnd(snapshot.after)
+                ) {
+                    trailingWordStartForRecompose(snapshot.before, beforeWasFull)
+                } else {
+                    null
+                }
+                if (snapshot != null && wordIdx != null) {
+                    val wordLen = snapshot.before.length - wordIdx
+                    if (snapshot.absSelStart >= wordLen) {
+                        ic.beginBatchEdit()
+                        try {
+                            tryAttachComposingRegion(
+                                ic,
+                                snapshot.before,
+                                wordIdx,
+                                snapshot.absSelStart
+                            )
+                            composingWord.append(str)
+                            ic.setComposingText(composingWord.toString(), 1)
+                        } finally {
+                            ic.endBatchEdit()
+                        }
+                        lastSelStart = snapshot.absSelStart + str.length
+                        lastSelEnd = lastSelStart
+                    } else {
+                        composingWord.append(str)
+                        ic.setComposingText(composingWord.toString(), 1)
+                        if (lastSelStart >= 0) {
+                            lastSelStart += str.length
+                            lastSelEnd = lastSelStart
+                        }
+                    }
+                } else {
+                    composingWord.append(str)
+                    ic.setComposingText(composingWord.toString(), 1)
+                    if (snapshot != null && snapshot.absSelStart >= 0) {
+                        lastSelStart = minOf(snapshot.absSelStart, snapshot.absSelEnd) + str.length
+                        lastSelEnd = lastSelStart
+                    }
+                }
+            } else {
+                composingWord.append(str)
+                ic.setComposingText(composingWord.toString(), 1)
+                if (lastSelStart >= 0) {
+                    lastSelStart += str.length
+                    lastSelEnd = lastSelStart
+                }
+            }
             if (shiftState == ShiftState.ONCE) {
                 shiftState = ShiftState.OFF
                 refreshKeyboardView()
@@ -615,6 +676,10 @@ class WBoardImeService : InputMethodService(),
         } else {
             commitComposingRaw()
             ic.commitText(str, 1)
+            if (lastSelStart >= 0 && lastSelEnd >= 0) {
+                lastSelStart = minOf(lastSelStart, lastSelEnd) + str.length
+                lastSelEnd = lastSelStart
+            }
             if (ch == '.' || ch == '?' || ch == '!') {
                 setPreviousWord(null)
             }
@@ -698,25 +763,99 @@ class WBoardImeService : InputMethodService(),
         lastAutoCorrected = null
 
         if (composingWord.isNotEmpty()) {
-            composingWord.deleteCharAt(composingWord.length - 1)
+            val cp = Character.codePointBefore(composingWord, composingWord.length)
+            val charCount = Character.charCount(cp)
+            composingWord.delete(composingWord.length - charCount, composingWord.length)
             ic.setComposingText(composingWord.toString(), 1)
+            if (lastSelStart >= charCount) {
+                lastSelStart -= charCount
+                lastSelEnd = lastSelStart
+            }
             if (composingWord.isEmpty()) {
                 ic.finishComposingText()
                 extractPreviousWordFromCursor()
+                updateAutoCapitalization()
+                refreshKeyboardView()
             }
             refreshSuggestions()
             return
         }
 
         val selected = ic.getSelectedText(0)
-        if (!selected.isNullOrEmpty()) {
-            ic.commitText("", 1)
-        } else {
-            ic.deleteSurroundingText(1, 0)
+        val hasSelection = !selected.isNullOrEmpty()
+        val snapshot = if (canComposePredictions()) snapshotCursorContext(ic) else null
+        if (snapshot == null) {
+            if (hasSelection) {
+                ic.commitText("", 1)
+            } else {
+                ic.deleteSurroundingText(1, 0)
+            }
+            extractPreviousWordFromCursor()
+            updateAutoCapitalization()
+            refreshKeyboardView()
+            refreshSuggestions()
+            return
         }
-        extractPreviousWordFromCursor()
-        updateAutoCapitalization()
-        refreshKeyboardView()
+
+        val beforeWasFull = snapshot.before.length >= MAX_RECOMPOSE_CHARS
+        val remaining: String
+        val newCursorAbs: Int
+        var attached = false
+
+        ic.beginBatchEdit()
+        try {
+            if (hasSelection) {
+                ic.commitText("", 1)
+                remaining = snapshot.before
+                newCursorAbs = if (
+                    snapshot.absSelStart >= 0 &&
+                    snapshot.absSelEnd >= 0 &&
+                    snapshot.absSelStart != snapshot.absSelEnd
+                ) {
+                    minOf(snapshot.absSelStart, snapshot.absSelEnd)
+                } else {
+                    -1
+                }
+            } else {
+                val deleteCount = if (snapshot.before.isNotEmpty()) {
+                    Character.charCount(
+                        Character.codePointBefore(snapshot.before, snapshot.before.length)
+                    )
+                } else {
+                    1
+                }
+                ic.deleteSurroundingText(deleteCount, 0)
+                remaining = if (snapshot.before.length >= deleteCount) {
+                    snapshot.before.substring(0, snapshot.before.length - deleteCount)
+                } else {
+                    ""
+                }
+                newCursorAbs = if (snapshot.absSelStart >= deleteCount) {
+                    snapshot.absSelStart - deleteCount
+                } else {
+                    -1
+                }
+            }
+
+            if (newCursorAbs >= 0 && isCursorAtWordEnd(snapshot.after)) {
+                val wordIdx = trailingWordStartForRecompose(remaining, beforeWasFull)
+                if (wordIdx != null) {
+                    attached = tryAttachComposingRegion(ic, remaining, wordIdx, newCursorAbs)
+                }
+            }
+        } finally {
+            ic.endBatchEdit()
+        }
+
+        if (!attached) {
+            if (newCursorAbs >= 0) {
+                lastSelStart = newCursorAbs
+                lastSelEnd = newCursorAbs
+            }
+            extractPreviousWordFromCursor()
+            updateAutoCapitalization()
+            refreshKeyboardView()
+        }
         refreshSuggestions()
     }
 
@@ -815,8 +954,100 @@ class WBoardImeService : InputMethodService(),
         previousWord = word
     }
 
+    private data class CursorSnapshot(
+        val before: String,
+        val after: String,
+        val absSelStart: Int,
+        val absSelEnd: Int
+    )
+
+    private fun canComposePredictions(): Boolean =
+        !fieldPolicy.isPasswordOrSensitive && fieldPolicy.allowPredictions && prefs.predictionsEnabled
+
+    private fun isCursorAtWordEnd(after: String): Boolean =
+        after.isEmpty() || !after[0].isLetter()
+
+    private fun snapshotCursorContext(ic: InputConnection): CursorSnapshot? {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val st = ic.getSurroundingText(MAX_RECOMPOSE_CHARS, 1, 0)
+            if (st != null && st.offset >= 0 && st.selectionStart >= 0 && st.selectionEnd >= 0) {
+                val text = st.text.toString()
+                val relStart = st.selectionStart.coerceIn(0, text.length)
+                val relEnd = st.selectionEnd.coerceIn(0, text.length)
+                val minRel = minOf(relStart, relEnd)
+                val maxRel = maxOf(relStart, relEnd)
+                return CursorSnapshot(
+                    before = text.substring(0, minRel),
+                    after = text.substring(maxRel),
+                    absSelStart = st.offset + relStart,
+                    absSelEnd = st.offset + relEnd
+                )
+            }
+        }
+        val before = ic.getTextBeforeCursor(MAX_RECOMPOSE_CHARS, 0)?.toString() ?: return null
+        val after = ic.getTextAfterCursor(1, 0)?.toString().orEmpty()
+        var selStart = lastSelStart
+        var selEnd = lastSelEnd
+        if (selStart < 0 || selEnd < 0 || before.length > minOf(selStart, selEnd)) {
+            val extracted = ic.getExtractedText(ExtractedTextRequest(), 0)
+            if (extracted != null && extracted.selectionStart >= 0 && extracted.selectionEnd >= 0) {
+                selStart = extracted.selectionStart
+                selEnd = extracted.selectionEnd
+            }
+        }
+        return CursorSnapshot(
+            before = before,
+            after = after,
+            absSelStart = selStart,
+            absSelEnd = selEnd
+        )
+    }
+
+    private fun trailingWordStartForRecompose(remaining: String, beforeWasFull: Boolean): Int? {
+        if (remaining.isEmpty()) return null
+        var idx = remaining.length
+        while (idx > 0 && remaining[idx - 1].isLetter()) idx--
+        if (idx == remaining.length) return null
+        if (beforeWasFull && idx == 0) return null
+        if (idx > 0) {
+            val boundary = remaining[idx - 1]
+            if (boundary.isLetterOrDigit() ||
+                boundary == '_' ||
+                boundary == '@' ||
+                boundary == '#' ||
+                boundary == '/' ||
+                boundary == '.'
+            ) {
+                return null
+            }
+        }
+        return idx
+    }
+
+    private fun tryAttachComposingRegion(
+        ic: InputConnection,
+        remaining: String,
+        wordStartIdx: Int,
+        cursorAbs: Int
+    ): Boolean {
+        val word = remaining.substring(wordStartIdx)
+        val regionStart = cursorAbs - word.length
+        if (word.isEmpty() || regionStart < 0) return false
+        if (!ic.setComposingRegion(regionStart, cursorAbs)) return false
+        composingWord.setLength(0)
+        composingWord.append(word)
+        lastSelStart = cursorAbs
+        lastSelEnd = cursorAbs
+        applyPreviousContextFrom(remaining.substring(0, wordStartIdx))
+        return true
+    }
+
     private fun extractPreviousWordFromCursor() {
         val before = currentInputConnection?.getTextBeforeCursor(40, 0)?.toString().orEmpty()
+        applyPreviousContextFrom(before)
+    }
+
+    private fun applyPreviousContextFrom(before: String) {
         val trimmed = before.trimEnd()
         if (trimmed.isEmpty() || isSentenceBoundaryChar(before.lastOrNull(), includeNewline = true)) {
             previousWord = null
@@ -1036,5 +1267,6 @@ class WBoardImeService : InputMethodService(),
     companion object {
         private const val TAG = "WBoardImeService"
         private const val DOUBLE_TAP_WINDOW_MS = 380L
+        private const val MAX_RECOMPOSE_CHARS = 64
     }
 }
