@@ -25,6 +25,8 @@ const TRIGRAM_BOOST: i32 = 3;
 const PERSONAL_BIGRAM_BOOST: i32 = 600;
 const MAX_USER_BIGRAM_CONTEXTS: usize = 1024;
 const MAX_USER_BIGRAM_FOLLOWERS: usize = 16;
+const MAX_BIGRAM_FOLLOWERS: usize = 12;
+const MAX_TRIGRAM_FOLLOWERS: usize = 12;
 const TOP_WORDS_LIMIT: usize = 300;
 
 const INDONESIAN_CLITICS: [&str; 7] = ["nya", "ku", "mu", "lah", "kah", "pun", "kan"];
@@ -241,7 +243,7 @@ impl IndonesianPredictionEngine {
             }
             for (key, mut list) in grouped {
                 list.sort_by(|a, b| b.freq.cmp(&a.freq));
-                list.truncate(10);
+                list.truncate(MAX_BIGRAM_FOLLOWERS);
                 self.bigrams.insert(key, list);
             }
         }
@@ -292,7 +294,7 @@ impl IndonesianPredictionEngine {
             }
             for (key, mut list) in grouped {
                 list.sort_by(|a, b| b.freq.cmp(&a.freq));
-                list.truncate(10);
+                list.truncate(MAX_TRIGRAM_FOLLOWERS);
                 self.trigrams.insert(key, list);
             }
         }
@@ -1595,5 +1597,61 @@ mod tests {
         assert!(!res.suggestions.is_empty());
         // The context word itself is never echoed back.
         assert!(!texts(&res).iter().any(|t| t == "zebra"));
+    }
+
+    #[test]
+    fn modern_and_cultural_vocabulary_and_slang_guard() {
+        let base = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../app/src/main/assets/dict"
+        );
+        let unigrams = std::fs::read_to_string(format!("{base}/id_unigrams.tsv")).unwrap();
+        let bigrams = std::fs::read_to_string(format!("{base}/id_bigrams.tsv")).unwrap();
+        let shorthands = std::fs::read_to_string(format!("{base}/id_shorthands.tsv")).unwrap();
+        let trigrams = std::fs::read_to_string(format!("{base}/id_trigrams.tsv")).unwrap();
+
+        let mut full = IndonesianPredictionEngine::new();
+        full.load_from_texts_with_trigrams(
+            &unigrams,
+            Some(&bigrams),
+            Some(&shorthands),
+            Some(&trigrams),
+        );
+
+        assert_eq!(
+            full.suggest("shope", None, 3, true, true).suggestions[0].text,
+            "shopee"
+        );
+        assert_eq!(
+            full.suggest("tikto", None, 3, true, true).suggestions[0].text,
+            "tiktok"
+        );
+        assert_eq!(
+            full.suggest("gofoo", None, 3, true, true).suggestions[0].text,
+            "gofood"
+        );
+        assert_eq!(
+            full.suggest("ngodi", None, 3, true, true).suggestions[0].text,
+            "ngoding"
+        );
+        // Everyday cultural/religious words promoted into fuzzy index.
+        assert_eq!(
+            full.suggest("lebarna", None, 3, true, true)
+                .auto_commit_candidate
+                .as_deref(),
+            Some("lebaran")
+        );
+        assert_eq!(
+            full.suggest("puskesms", None, 3, true, true)
+                .auto_commit_candidate
+                .as_deref(),
+            Some("puskesmas")
+        );
+        // Intentional slang should not be force-replaced on Space.
+        assert_eq!(
+            full.suggest("otw", None, 3, true, true)
+                .auto_commit_candidate,
+            None
+        );
     }
 }

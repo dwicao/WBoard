@@ -105,7 +105,7 @@ fn prediction_accuracy_and_coverage_on_held_out_set() {
     let (mut n2_total, mut n2_top1, mut n2_top3) = (0usize, 0usize, 0usize);
     let mut empty_next = 0usize;
     // --- Completion accuracy (prefix = first half, min 2 chars) ---
-    let (mut c_total, mut c_top3) = (0usize, 0usize);
+    let (mut c_total, mut c_top1, mut c_top3) = (0usize, 0usize, 0usize);
     let mut empty_completion = 0usize;
 
     for sentence in &sentences {
@@ -171,6 +171,9 @@ fn prediction_accuracy_and_coverage_on_held_out_set() {
                     empty_completion += 1;
                 }
                 c_total += 1;
+                if texts.first().map(|t| t == token).unwrap_or(false) {
+                    c_top1 += 1;
+                }
                 if hits(&texts, token) {
                     c_top3 += 1;
                 }
@@ -243,6 +246,7 @@ fn prediction_accuracy_and_coverage_on_held_out_set() {
     let next1_top3 = rate(n1_top3, n1_total);
     let next2_top1 = rate(n2_top1, n2_total);
     let next2_top3 = rate(n2_top3, n2_total);
+    let completion_top1 = rate(c_top1, c_total);
     let completion_top3 = rate(c_top3, c_total);
 
     eprintln!(
@@ -254,8 +258,8 @@ fn prediction_accuracy_and_coverage_on_held_out_set() {
         next2_top1, next2_top3, n2_total
     );
     eprintln!(
-        "EVAL_METRIC completion_top3={:.4} (n={})",
-        completion_top3, c_total
+        "EVAL_METRIC completion_top1={:.4} completion_top3={:.4} (n={})",
+        completion_top1, completion_top3, c_total
     );
     eprintln!(
         "EVAL_METRIC empty_next={} empty_completion={} sweep_empty_next={}/{} sweep_empty_prefix={}/{} lexicon_words={}",

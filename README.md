@@ -16,9 +16,9 @@ Minimalist, lightweight, privacy-first Android keyboard (IME) with native in-app
 
 - **Ultra-Lightweight UI**: Canvas-rendered `WBoardKeyboardView` and `SuggestionStripView` with zero bloated UI frameworks (~minimal APK footprint).
 - **Native Indonesian Prediction (`IndonesianPredictionEngine`)**:
-  - Trie-based prefix completion over curated Indonesian vocabulary (`assets/dict/id_unigrams.tsv`)
-  - Bigram next-word prediction (`assets/dict/id_bigrams.tsv`, top-10 followers × 188 context words — the engine keeps only the top 10 per word, so the unreachable cross-product tail was pruned), also used to rank completions of the word being typed by the previous-word context; the previous word is normalized through shorthand expansion and clitic stripping (`yg` → `yang`, `rumahnya` → `rumah`) before lookup
-  - Two-word (trigram) context (`assets/dict/id_trigrams.tsv`): the word before the previous one further boosts next-word predictions and completions (e.g. `terima kasih` → `banyak`, `aku mau` → `pergi`)
+  - Trie-based prefix completion over curated + corpus-ranked Indonesian vocabulary (`assets/dict/id_unigrams.tsv`, built by `scripts/build_real_corpus.py`; see `assets/dict/ATTRIBUTION.md`)
+  - Bigram next-word prediction (`assets/dict/id_bigrams.tsv`, top-12 followers per context from real Indonesian corpora + hand-curated everyday pairs), also used to rank completions of the word being typed by the previous-word context; the previous word is normalized through shorthand expansion and clitic stripping (`yg` → `yang`, `rumahnya` → `rumah`) before lookup
+  - Two-word (trigram) context (`assets/dict/id_trigrams.tsv`, top-10 followers per context from real Indonesian corpora + hand-curated phrases): the word before the previous one further boosts next-word predictions and completions (e.g. `terima kasih` → `banyak`, `aku mau` → `pergi`)
   - Indonesian shorthand expansion (`yg` → `yang`, `tdk` → `tidak`, etc. via `assets/dict/id_shorthands.tsv`)
   - QWERTY-proximity weighted Damerau-Levenshtein typo correction with immediate Backspace undo; two-edit typos on long words are suggested but never auto-committed, and unknown words (names, queries) always keep a verbatim chip
   - Autocorrect auto-commit is disabled in search/go/custom-action fields, so queries, product names, and URLs stay exactly as typed (completions remain tappable)
