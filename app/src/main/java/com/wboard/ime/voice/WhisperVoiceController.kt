@@ -85,7 +85,7 @@ class WhisperVoiceController(
 
         recordingThread = Thread({
             var sampleCount = 0
-            val chunk = ShortArray(1024)
+            val chunk = ShortArray(512)
             var speechDetected = false
             var silenceFrames = 0
             var totalFrames = 0
@@ -112,7 +112,7 @@ class WhisperVoiceController(
                             silenceFrames = 0
                         } else if (speechDetected) {
                             silenceFrames++
-                            // Auto-endpoint after ~1.45s of silence following speech
+                            // Auto-endpoint after ~0.90s of silence following speech
                             if (silenceFrames >= ENDPOINT_SILENCE_FRAMES) {
                                 break
                             }
@@ -227,7 +227,7 @@ class WhisperVoiceController(
     companion object {
         private const val MAX_DURATION_SEC = 20
         private const val SPEECH_THRESHOLD = 0.055f
-        private const val ENDPOINT_SILENCE_FRAMES = 23 // ~1.47s at 1024 samples / 16kHz (64ms/frame)
-        private const val INITIAL_TIMEOUT_FRAMES = 94  // ~6.0s
+        private const val ENDPOINT_SILENCE_FRAMES = 28 // ~0.90s at 512 samples / 16kHz (32ms/frame)
+        private const val INITIAL_TIMEOUT_FRAMES = 188 // ~6.0s
     }
 }

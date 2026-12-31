@@ -10,6 +10,7 @@ pub enum ThemeModeKey {
     Light = 1,
     Dark = 2,
     Amoled = 3,
+    MaterialYou = 4,
 }
 
 impl ThemeModeKey {
@@ -19,6 +20,7 @@ impl ThemeModeKey {
             ThemeModeKey::Light => "light",
             ThemeModeKey::Dark => "dark",
             ThemeModeKey::Amoled => "amoled",
+            ThemeModeKey::MaterialYou => "material_you",
         }
     }
 
@@ -27,6 +29,7 @@ impl ThemeModeKey {
             "light" => ThemeModeKey::Light,
             "dark" => ThemeModeKey::Dark,
             "amoled" => ThemeModeKey::Amoled,
+            "material_you" => ThemeModeKey::MaterialYou,
             _ => ThemeModeKey::Auto,
         }
     }
@@ -36,6 +39,7 @@ impl ThemeModeKey {
             1 => ThemeModeKey::Light,
             2 => ThemeModeKey::Dark,
             3 => ThemeModeKey::Amoled,
+            4 => ThemeModeKey::MaterialYou,
             _ => ThemeModeKey::Auto,
         }
     }
@@ -175,6 +179,7 @@ mod tests {
             ThemeModeKey::Light,
             ThemeModeKey::Dark,
             ThemeModeKey::Amoled,
+            ThemeModeKey::MaterialYou,
         ] {
             assert_eq!(ThemeModeKey::from_key(mode.key()), mode);
             assert_eq!(ThemeModeKey::from_ordinal(mode as i32), mode);

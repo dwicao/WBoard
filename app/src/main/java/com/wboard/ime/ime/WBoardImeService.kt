@@ -31,7 +31,9 @@ import com.wboard.ime.prediction.IndonesianPredictionEngine
 import com.wboard.ime.prediction.IndonesianPredictionEngine.Suggestion
 import com.wboard.ime.prediction.UserBigramStore
 import com.wboard.ime.prediction.UserLexiconStore
+import com.wboard.ime.prediction.UserShortcutsStore
 import com.wboard.ime.prefs.WBoardPrefs
+import com.wboard.ime.bridge.WBoardRust
 import com.wboard.ime.privacy.PrivacyGuard
 import com.wboard.ime.ui.KeyboardTheme
 import com.wboard.ime.ui.MainActivity
@@ -45,11 +47,13 @@ class WBoardImeService : InputMethodService(),
     WBoardKeyboardView.Listener,
     SuggestionStripView.Listener,
     ClipboardPanelView.Listener,
+    TextEditPanelView.Listener,
     WhisperVoiceController.Listener {
 
     private lateinit var prefs: WBoardPrefs
     private lateinit var userLexiconStore: UserLexiconStore
     private lateinit var userBigramStore: UserBigramStore
+    private lateinit var userShortcutsStore: UserShortcutsStore
     private lateinit var predictionEngine: IndonesianPredictionEngine
     private lateinit var voiceController: WhisperVoiceController
     private var clipboardManager: ClipboardManager? = null
@@ -60,7 +64,15 @@ class WBoardImeService : InputMethodService(),
     private var suggestionStrip: SuggestionStripView? = null
     private var keyboardView: WBoardKeyboardView? = null
     private var clipboardPanel: ClipboardPanelView? = null
+    private var textEditPanel: TextEditPanelView? = null
     private var isClipboardOpen: Boolean = false
+    private var isTextEditOpen: Boolean = false
+    private var isTextSelecting: Boolean = false
+    private var incognitoOverride: Boolean = false
+    private var lastDeletedChunk: String? = null
+    private var freshSmartChip: Triple<String, String, Long>? = null
+    private var userShortcuts: Map<String, String> = emptyMap()
+    private var lastSeenShortcutsAt: Long = 0L
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val bgExecutor = Executors.newSingleThreadExecutor()
@@ -104,6 +116,9 @@ class WBoardImeService : InputMethodService(),
         lastSeenClearedAt = prefs.learnedClearedAt
         userLexiconStore = UserLexiconStore(this)
         userBigramStore = UserBigramStore(this)
+        userShortcutsStore = UserShortcutsStore(this)
+        userShortcuts = userShortcutsStore.load()
+        lastSeenShortcutsAt = prefs.shortcutsUpdatedAt
         predictionEngine = IndonesianPredictionEngine()
         voiceController = WhisperVoiceController(this, this)
         clipboardManager = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
@@ -150,6 +165,10 @@ class WBoardImeService : InputMethodService(),
             listener = this@WBoardImeService
             visibility = View.GONE
         }
+        val editPanel = TextEditPanelView(this).apply {
+            listener = this@WBoardImeService
+            visibility = View.GONE
+        }
         val stack = FrameLayout(this).apply {
             addView(
                 kb,
@@ -160,6 +179,13 @@ class WBoardImeService : InputMethodService(),
             )
             addView(
                 clipPanel,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.WRAP_CONTENT
+                )
+            )
+            addView(
+                editPanel,
                 FrameLayout.LayoutParams(
                     FrameLayout.LayoutParams.MATCH_PARENT,
                     FrameLayout.LayoutParams.WRAP_CONTENT
@@ -193,6 +219,7 @@ class WBoardImeService : InputMethodService(),
         suggestionStrip = strip
         keyboardView = kb
         clipboardPanel = clipPanel
+        textEditPanel = editPanel
         rootContainer = container
         keyboardStack = stack
         applyPreferencesAndTheme()
@@ -209,7 +236,10 @@ class WBoardImeService : InputMethodService(),
         lastAutoCommitCandidate = null
         lastSelStart = attribute?.initialSelStart ?: -1
         lastSelEnd = attribute?.initialSelEnd ?: -1
+        lastDeletedChunk = null
+        isTextSelecting = false
         setClipboardOpen(false)
+        setTextEditOpen(false)
 
         currentMode = if (fieldPolicy.preferNumericLayout) {
             KeyboardMode.NUMERIC
@@ -282,7 +312,9 @@ class WBoardImeService : InputMethodService(),
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= TRIM_MEMORY_BACKGROUND) {
+        // Keep the Whisper model warm across normal app switches; only release
+        // it under real memory pressure (foreground critical or deep background).
+        if (level == TRIM_MEMORY_RUNNING_CRITICAL || level >= TRIM_MEMORY_MODERATE) {
             voiceController.unloadModel()
         }
     }
@@ -339,8 +371,14 @@ class WBoardImeService : InputMethodService(),
         val ic = currentInputConnection ?: return
         lastAutoCorrected = null
         if (composingWord.isNotEmpty()) {
+            val deleted = composingWord.toString()
+            lastDeletedChunk = deleted + (lastDeletedChunk ?: "")
             composingWord.setLength(0)
             ic.setComposingText("", 1)
+            ic.finishComposingText()
+            extractPreviousWordFromCursor()
+            updateAutoCapitalization()
+            refreshKeyboardView()
             refreshSuggestions()
             return
         }
@@ -351,9 +389,13 @@ class WBoardImeService : InputMethodService(),
         while (idx > 0 && !before[idx - 1].isWhitespace()) idx--
         val deleteCount = before.length - idx
         if (deleteCount > 0) {
+            val deleted = before.substring(idx)
+            lastDeletedChunk = (deleted + (lastDeletedChunk ?: "")).take(64)
             ic.deleteSurroundingText(deleteCount, 0)
         }
         extractPreviousWordFromCursor()
+        updateAutoCapitalization()
+        refreshKeyboardView()
         refreshSuggestions()
     }
 
@@ -372,6 +414,43 @@ class WBoardImeService : InputMethodService(),
 
     override fun onSuggestionClicked(suggestion: Suggestion) {
         val ic = currentInputConnection ?: return
+        if (suggestion.isActionChip) {
+            val payload = suggestion.commitTextOverride ?: suggestion.text
+            when (suggestion.actionKind) {
+                "undo_delete" -> {
+                    ic.commitText(payload, 1)
+                    lastDeletedChunk = null
+                    extractPreviousWordFromCursor()
+                }
+                "smart_paste" -> {
+                    ic.commitText(payload, 1)
+                    freshSmartChip = null
+                    lastDeletedChunk = null
+                    extractPreviousWordFromCursor()
+                }
+                "shortcut" -> {
+                    ic.commitText(if (suggestion.appendSpace) "$payload " else payload, 1)
+                    composingWord.setLength(0)
+                    lastAutoCommitCandidate = null
+                    lastDeletedChunk = null
+                    extractPreviousWordFromCursor()
+                }
+                "emoji" -> {
+                    commitComposingRaw()
+                    ic.commitText(payload, 1)
+                    prefs.recordRecentEmoji(payload)
+                    keyboardView?.setRecentEmojis(prefs.getRecentEmojis())
+                    lastDeletedChunk = null
+                }
+                else -> ic.commitText(payload, 1)
+            }
+            lastAutoCorrected = null
+            updateAutoCapitalization()
+            refreshKeyboardView()
+            refreshSuggestions()
+            return
+        }
+        lastDeletedChunk = null
         if (composingWord.isNotEmpty()) {
             val original = composingWord.toString()
             ic.commitText("${suggestion.text} ", 1)
@@ -487,20 +566,90 @@ class WBoardImeService : InputMethodService(),
         setClipboardOpen(false)
     }
 
+    override fun onOpenTextEdit() {
+        setClipboardOpen(false)
+        setTextEditOpen(true)
+    }
+
+    override fun onToggleIncognito() {
+        incognitoOverride = !incognitoOverride
+        clipboardPanel?.setIncognitoState(incognitoOverride)
+        suggestionStrip?.setPolicyState(
+            passwordMode = fieldPolicy.isPasswordOrSensitive,
+            incognitoMode = incognitoOverride
+        )
+        refreshSuggestions()
+    }
+
+    override fun onTextEditAction(action: TextEditPanelView.Action) {
+        val ic = currentInputConnection ?: return
+        val meta = if (isTextSelecting) KeyEvent.META_SHIFT_ON else 0
+        fun sendNav(keyCode: Int) {
+            ic.sendKeyEvent(KeyEvent(0L, 0L, KeyEvent.ACTION_DOWN, keyCode, 0, meta))
+            ic.sendKeyEvent(KeyEvent(0L, 0L, KeyEvent.ACTION_UP, keyCode, 0, meta))
+        }
+        when (action) {
+            TextEditPanelView.Action.LEFT -> sendNav(KeyEvent.KEYCODE_DPAD_LEFT)
+            TextEditPanelView.Action.RIGHT -> sendNav(KeyEvent.KEYCODE_DPAD_RIGHT)
+            TextEditPanelView.Action.UP -> sendNav(KeyEvent.KEYCODE_DPAD_UP)
+            TextEditPanelView.Action.DOWN -> sendNav(KeyEvent.KEYCODE_DPAD_DOWN)
+            TextEditPanelView.Action.HOME -> sendNav(KeyEvent.KEYCODE_MOVE_HOME)
+            TextEditPanelView.Action.END -> sendNav(KeyEvent.KEYCODE_MOVE_END)
+            TextEditPanelView.Action.TOGGLE_SELECT -> {
+                isTextSelecting = !isTextSelecting
+                textEditPanel?.setSelecting(isTextSelecting)
+            }
+            TextEditPanelView.Action.SELECT_ALL -> ic.performContextMenuAction(android.R.id.selectAll)
+            TextEditPanelView.Action.COPY -> ic.performContextMenuAction(android.R.id.copy)
+            TextEditPanelView.Action.CUT -> ic.performContextMenuAction(android.R.id.cut)
+            TextEditPanelView.Action.PASTE -> ic.performContextMenuAction(android.R.id.paste)
+            TextEditPanelView.Action.CLOSE -> {
+                isTextSelecting = false
+                setTextEditOpen(false)
+            }
+        }
+    }
+
+    private fun setTextEditOpen(open: Boolean) {
+        isTextEditOpen = open
+        if (isTextEditOpen) {
+            commitComposingRaw()
+            val h = keyboardView?.currentTargetHeightPx() ?: 0
+            textEditPanel?.apply {
+                setTargetHeightPx(h)
+                setSelecting(isTextSelecting)
+                applyTheme(currentTheme)
+                visibility = View.VISIBLE
+            }
+            clipboardPanel?.visibility = View.GONE
+            keyboardView?.visibility = View.GONE
+        } else {
+            textEditPanel?.visibility = View.GONE
+            if (!isClipboardOpen) {
+                keyboardView?.visibility = View.VISIBLE
+            }
+        }
+    }
+
     private fun setClipboardOpen(open: Boolean) {
         isClipboardOpen = open && prefs.clipboardEnabled && !fieldPolicy.isPasswordOrSensitive
         if (isClipboardOpen) {
             val h = keyboardView?.currentTargetHeightPx() ?: 0
             clipboardPanel?.apply {
                 setTargetHeightPx(h)
+                setIncognitoState(incognitoOverride)
                 applyTheme(currentTheme)
                 setClips(currentClipboardDisplayList())
                 visibility = View.VISIBLE
             }
+            textEditPanel?.visibility = View.GONE
+            isTextEditOpen = false
             keyboardView?.visibility = View.GONE
         } else {
             clipboardPanel?.visibility = View.GONE
-            keyboardView?.visibility = View.VISIBLE
+            if (!isTextEditOpen) {
+                keyboardView?.visibility = View.VISIBLE
+            }
         }
     }
 
@@ -515,12 +664,26 @@ class WBoardImeService : InputMethodService(),
         }
         if (isSensitive || clip.itemCount == 0) return
         val text = clip.getItemAt(0)?.coerceToText(this)?.toString() ?: return
-        if (prefs.clipboardHistoryEnabled) {
+        if (WBoardRust.available) {
+            val packed = runCatching { WBoardRust.nativeExtractSmartChip(text) }.getOrDefault("")
+            if (packed.isNotEmpty()) {
+                val sepIdx = packed.indexOf(WBoardRust.SEP)
+                if (sepIdx > 0 && sepIdx + 1 < packed.length) {
+                    freshSmartChip = Triple(
+                        packed.substring(0, sepIdx),
+                        packed.substring(sepIdx + 1),
+                        System.currentTimeMillis()
+                    )
+                }
+            }
+        }
+        if (prefs.clipboardHistoryEnabled && !incognitoOverride) {
             clipboardStore.recordClip(text, isSensitive = false)
         }
         if (isClipboardOpen) {
             clipboardPanel?.setClips(currentClipboardDisplayList())
         }
+        mainHandler.post { refreshSuggestions() }
     }
 
     private fun currentClipboardDisplayList(): List<ClipboardHistoryStore.Item> {
@@ -610,7 +773,16 @@ class WBoardImeService : InputMethodService(),
 
     private fun handleTextInput(ic: InputConnection, str: String) {
         lastAutoCorrected = null
+        lastDeletedChunk = null
         val ch = str[0]
+        if (currentMode == KeyboardMode.EMOJI) {
+            commitComposingRaw()
+            ic.commitText(str, 1)
+            prefs.recordRecentEmoji(str)
+            keyboardView?.setRecentEmojis(prefs.getRecentEmojis())
+            refreshSuggestions()
+            return
+        }
         val isWordChar = ch.isLetter() && canComposePredictions()
 
         if (isWordChar) {
@@ -675,6 +847,16 @@ class WBoardImeService : InputMethodService(),
             refreshSuggestions()
         } else {
             commitComposingRaw()
+            // Auto-clean a single trailing space before punctuation (e.g. after tapping a suggestion).
+            if (str.length == 1 && ch in ",.!?:;") {
+                val before = ic.getTextBeforeCursor(2, 0)?.toString().orEmpty()
+                if (before.length >= 2 && before.endsWith(" ")) {
+                    val prevChar = before[before.length - 2]
+                    if (prevChar.isLetterOrDigit() || prevChar == ')' || prevChar == '"' || prevChar == '\'') {
+                        ic.deleteSurroundingText(1, 0)
+                    }
+                }
+            }
             ic.commitText(str, 1)
             if (lastSelStart >= 0 && lastSelEnd >= 0) {
                 lastSelStart = minOf(lastSelStart, lastSelEnd) + str.length
@@ -903,6 +1085,29 @@ class WBoardImeService : InputMethodService(),
     }
 
     private fun handleShiftTap() {
+        val ic = currentInputConnection
+        if (ic != null) {
+            val selected = ic.getSelectedText(0)?.toString()
+            if (!selected.isNullOrEmpty() && selected.any { it.isLetter() }) {
+                val transformed = cycleSelectionCase(selected)
+                val snap = snapshotCursorContext(ic)
+                val selStart = if (snap != null && snap.absSelStart >= 0 && snap.absSelEnd >= 0) {
+                    minOf(snap.absSelStart, snap.absSelEnd)
+                } else {
+                    -1
+                }
+                ic.beginBatchEdit()
+                try {
+                    ic.commitText(transformed, 1)
+                    if (selStart >= 0) {
+                        ic.setSelection(selStart, selStart + transformed.length)
+                    }
+                } finally {
+                    ic.endBatchEdit()
+                }
+                return
+            }
+        }
         val now = System.currentTimeMillis()
         shiftState = when (shiftState) {
             ShiftState.OFF -> ShiftState.ONCE
@@ -917,6 +1122,30 @@ class WBoardImeService : InputMethodService(),
         }
         lastShiftTapTime = now
         refreshKeyboardView()
+    }
+
+    private fun cycleSelectionCase(text: String): String {
+        val letters = text.filter { it.isLetter() }
+        val allUpper = letters.isNotEmpty() && letters.all { it.isUpperCase() }
+        val allLower = letters.isNotEmpty() && letters.all { it.isLowerCase() }
+        return when {
+            allUpper -> text.lowercase()
+            allLower -> {
+                val sb = StringBuilder(text.length)
+                var capNext = true
+                for (c in text) {
+                    if (capNext && c.isLetter()) {
+                        sb.append(c.uppercaseChar())
+                        capNext = false
+                    } else {
+                        sb.append(c.lowercaseChar())
+                        if (c.isWhitespace()) capNext = true
+                    }
+                }
+                sb.toString()
+            }
+            else -> text.uppercase()
+        }
     }
 
     /**
@@ -1049,7 +1278,10 @@ class WBoardImeService : InputMethodService(),
 
     private fun applyPreviousContextFrom(before: String) {
         val trimmed = before.trimEnd()
-        if (trimmed.isEmpty() || isSentenceBoundaryChar(before.lastOrNull(), includeNewline = true)) {
+        if (trimmed.isEmpty() ||
+            isSentenceBoundaryChar(before.lastOrNull(), includeNewline = true) ||
+            isSentenceBoundaryChar(trimmed.lastOrNull(), includeNewline = true)
+        ) {
             previousWord = null
             previousPreviousWord = null
             return
@@ -1100,6 +1332,11 @@ class WBoardImeService : InputMethodService(),
      * Idempotent; safe to call from every preference application.
      */
     private fun syncLearnState() {
+        val scUpdated = prefs.shortcutsUpdatedAt
+        if (scUpdated != lastSeenShortcutsAt) {
+            lastSeenShortcutsAt = scUpdated
+            userShortcuts = userShortcutsStore.load()
+        }
         if (!engineReady) return
         val clearedAt = prefs.learnedClearedAt
         if (clearedAt != lastSeenClearedAt) {
@@ -1125,7 +1362,7 @@ class WBoardImeService : InputMethodService(),
     }
 
     private fun maybeLearnWord(word: String) {
-        if (!prefs.learnWordsLocally || !fieldPolicy.allowLearning) return
+        if (incognitoOverride || !prefs.learnWordsLocally || !fieldPolicy.allowLearning) return
         val clean = word.trim()
         if (clean.length < 2) return
         predictionEngine.recordUserWord(clean)
@@ -1143,19 +1380,76 @@ class WBoardImeService : InputMethodService(),
     private fun refreshSuggestions() {
         val strip = suggestionStrip ?: return
         if (voiceController.isActive()) return
-        if (fieldPolicy.isPasswordOrSensitive || !fieldPolicy.allowPredictions || !prefs.predictionsEnabled) {
+        if (fieldPolicy.isPasswordOrSensitive) {
             strip.setSuggestions(emptyList())
-            lastAutoCommitCandidate = null
-            return
-        }
-        if (!predictionEngine.isLoaded) {
-            strip.setSuggestions(emptyList())
+            keyboardView?.setLikelyNextChars(emptySet())
             lastAutoCommitCandidate = null
             return
         }
 
+        val actionChips = ArrayList<Suggestion>(2)
+        val deleted = lastDeletedChunk
+        if (!deleted.isNullOrEmpty() && composingWord.isEmpty()) {
+            val preview = deleted.trim().let { if (it.length > 14) "…" + it.takeLast(13) else it }
+            actionChips.add(
+                Suggestion(
+                    text = "↩ $preview",
+                    commitTextOverride = deleted,
+                    appendSpace = false,
+                    isActionChip = true,
+                    actionKind = "undo_delete"
+                )
+            )
+        } else {
+            val chip = freshSmartChip
+            if (chip != null &&
+                composingWord.isEmpty() &&
+                System.currentTimeMillis() - chip.third <= SMART_CHIP_TTL_MS
+            ) {
+                val (kind, value, _) = chip
+                val icon = when (kind) {
+                    "otp" -> "📋"
+                    "url" -> "🔗"
+                    "phone" -> "☎"
+                    else -> "📋"
+                }
+                val label = if (value.length > 18) value.take(17) + "…" else value
+                actionChips.add(
+                    Suggestion(
+                        text = "$icon $label",
+                        commitTextOverride = value,
+                        appendSpace = false,
+                        isActionChip = true,
+                        actionKind = "smart_paste"
+                    )
+                )
+            }
+        }
+
+        if (!fieldPolicy.allowPredictions || !prefs.predictionsEnabled || !predictionEngine.isLoaded) {
+            strip.setSuggestions(actionChips)
+            keyboardView?.setLikelyNextChars(emptySet())
+            lastAutoCommitCandidate = null
+            return
+        }
+
+        val comp = composingWord.toString()
+        val shortcutMatch = if (comp.isNotEmpty()) userShortcuts[comp.lowercase()] else null
+        if (shortcutMatch != null) {
+            val label = if (shortcutMatch.length > 18) shortcutMatch.take(17) + "…" else shortcutMatch
+            actionChips.add(
+                Suggestion(
+                    text = label,
+                    commitTextOverride = shortcutMatch,
+                    appendSpace = true,
+                    isActionChip = true,
+                    actionKind = "shortcut"
+                )
+            )
+        }
+
         val res = predictionEngine.suggest(
-            composing = composingWord.toString(),
+            composing = comp,
             previousWord = previousWord,
             // Two pages of three: the strip pages through these with ›.
             maxResults = 6,
@@ -1164,7 +1458,44 @@ class WBoardImeService : InputMethodService(),
             previousPreviousWord = previousPreviousWord
         )
         lastAutoCommitCandidate = res.autoCommitCandidate
-        strip.setSuggestions(res.suggestions)
+
+        // Feed likely next letters for invisible dynamic hit-target bias.
+        if (comp.isNotEmpty()) {
+            val nextChars = HashSet<Char>(res.suggestions.size)
+            for (s in res.suggestions) {
+                if (s.text.length > comp.length && s.text.startsWith(comp, ignoreCase = true)) {
+                    nextChars.add(s.text[comp.length].lowercaseChar())
+                }
+            }
+            keyboardView?.setLikelyNextChars(nextChars)
+        } else {
+            keyboardView?.setLikelyNextChars(emptySet())
+        }
+
+        val combined = ArrayList<Suggestion>(res.suggestions.size + actionChips.size + 1)
+        combined.addAll(actionChips)
+        combined.addAll(res.suggestions)
+
+        // Contextual emoji prediction (1 chip in slot 2 when available).
+        if (WBoardRust.available) {
+            val emojiQuery = if (comp.isNotEmpty()) comp else previousWord.orEmpty()
+            if (emojiQuery.length >= 2) {
+                val emoji = runCatching { WBoardRust.nativePredictEmoji(emojiQuery) }.getOrDefault("")
+                if (emoji.isNotEmpty()) {
+                    val emojiChip = Suggestion(
+                        text = emoji,
+                        commitTextOverride = emoji,
+                        appendSpace = false,
+                        isActionChip = true,
+                        actionKind = "emoji"
+                    )
+                    val insertAt = minOf(2, combined.size)
+                    combined.add(insertAt, emojiChip)
+                }
+            }
+        }
+
+        strip.setSuggestions(combined)
     }
 
     private fun applyPreferencesAndTheme() {
@@ -1174,12 +1505,22 @@ class WBoardImeService : InputMethodService(),
         applyThemeToWindow(currentTheme)
         suggestionStrip?.apply {
             applyTheme(currentTheme)
-            setPolicyState(passwordMode = fieldPolicy.isPasswordOrSensitive)
+            setPolicyState(
+                passwordMode = fieldPolicy.isPasswordOrSensitive,
+                incognitoMode = incognitoOverride
+            )
         }
         if (!prefs.clipboardEnabled || fieldPolicy.isPasswordOrSensitive) {
             setClipboardOpen(false)
         } else if (isClipboardOpen) {
             clipboardPanel?.apply {
+                setTargetHeightPx(keyboardView?.currentTargetHeightPx() ?: 0)
+                setIncognitoState(incognitoOverride)
+                applyTheme(currentTheme)
+            }
+        }
+        if (isTextEditOpen) {
+            textEditPanel?.apply {
                 setTargetHeightPx(keyboardView?.currentTargetHeightPx() ?: 0)
                 applyTheme(currentTheme)
             }
@@ -1237,6 +1578,8 @@ class WBoardImeService : InputMethodService(),
     private fun refreshKeyboardView() {
         keyboardView?.apply {
             applyTheme(currentTheme)
+            setSplitLayoutEnabled(prefs.oneHandedMode == WBoardPrefs.OneHandedMode.OFF)
+            setRecentEmojis(prefs.getRecentEmojis())
             configure(
                 mode = currentMode,
                 shiftState = shiftState,
@@ -1268,5 +1611,6 @@ class WBoardImeService : InputMethodService(),
         private const val TAG = "WBoardImeService"
         private const val DOUBLE_TAP_WINDOW_MS = 380L
         private const val MAX_RECOMPOSE_CHARS = 64
+        private const val SMART_CHIP_TTL_MS = 60_000L
     }
 }

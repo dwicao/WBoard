@@ -47,6 +47,7 @@ class SuggestionStripView @JvmOverloads constructor(
     // (font scale/density alter measuring) and when it grows past 512.
     private val ellipsizeCache = mutableMapOf<Triple<String, Int, Paint>, String>()
     private var isPasswordMode: Boolean = false
+    private var isIncognitoMode: Boolean = false
 
     // Voice inline state (active when user holds Spacebar)
     private var voiceActive: Boolean = false
@@ -134,8 +135,9 @@ class SuggestionStripView @JvmOverloads constructor(
         invalidate()
     }
 
-    fun setPolicyState(passwordMode: Boolean) {
+    fun setPolicyState(passwordMode: Boolean, incognitoMode: Boolean = false) {
         isPasswordMode = passwordMode
+        isIncognitoMode = incognitoMode
         invalidate()
     }
 
@@ -220,7 +222,13 @@ class SuggestionStripView @JvmOverloads constructor(
         } else {
             nextRect.set(0f, 0f, 0f, 0f)
         }
-        val areaLeft = 6f * density
+        val areaLeft = if (isIncognitoMode) 28f * density else 6f * density
+        if (isIncognitoMode) {
+            subTextPaint.color = theme.accentBg
+            subTextPaint.textAlign = Paint.Align.CENTER
+            val iy = h / 2f - (subTextPaint.descent() + subTextPaint.ascent()) / 2f
+            canvas.drawText("🕵", 15f * density, iy, subTextPaint)
+        }
         val areaRight = w - 6f * density - nextW
         val areaWidth = (areaRight - areaLeft).coerceAtLeast(0f)
         if (suggestions.isNotEmpty() && areaWidth > 20f) {
@@ -236,19 +244,19 @@ class SuggestionStripView @JvmOverloads constructor(
                 visibleIndices.add(suggestionIndex)
 
                 val item = suggestions[suggestionIndex]
-                if (item.isCorrection || (i == 0 && item.text.isNotEmpty() && !item.isVerbatim)) {
-                    chipPaint.color = if (item.isCorrection) theme.chipHighlightBg else theme.keyBg
+                if (item.isCorrection || item.isActionChip || (i == 0 && item.text.isNotEmpty() && !item.isVerbatim)) {
+                    chipPaint.color = if (item.isCorrection || item.isActionChip) theme.chipHighlightBg else theme.keyBg
                     canvas.drawRoundRect(rect, 8f * density, 8f * density, chipPaint)
                 }
 
                 // Verbatim (what the user actually typed) stays muted so a
                 // real correction candidate stands out next to it.
                 textPaint.color = when {
-                    item.isCorrection -> theme.accentBg
+                    item.isCorrection || item.isActionChip -> theme.accentBg
                     item.isVerbatim -> theme.textSecondary
                     else -> theme.textPrimary
                 }
-                textPaint.typeface = if (item.isCorrection) boldTypeface else normalTypeface
+                textPaint.typeface = if (item.isCorrection || item.isActionChip) boldTypeface else normalTypeface
                 val textY = rect.centerY() - (textPaint.descent() + textPaint.ascent()) / 2f
                 val clipped = ellipsize(item.text, rect.width() - 12f * density, textPaint)
                 canvas.drawText(clipped, rect.centerX(), textY, textPaint)

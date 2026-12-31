@@ -117,8 +117,6 @@
 
     <string name="cat_voice">Indonesian Voice Input</string>
     <string name="pref_voice_enabled">Show Voice Mic Button</string>
-    <string name="pref_voice_strict_offline">Strict Offline Mode (Privacy)</string>
-    <string name="pref_voice_strict_offline_desc">Prefer or require on-device recognition without network fallback</string>
     <string name="pref_voice_punctuation">Voice Punctuation Commands</string>
     <string name="pref_voice_punctuation_desc">Convert spoken “titik”, “koma”, “tanda tanya”, “baris baru”</string>
 
@@ -129,4 +127,23 @@
     <string name="ime_voice_unavailable">Offline ID speech unavailable on device</string>
     <string name="ime_voice_error">Voice input stopped (%s)</string>
     <string name="ime_password_shield">Private mode — prediction &amp; learning off</string>
+    <string name="text_edit_title">Edit Text</string>
+    <string name="text_edit_select">Select</string>
+    <string name="text_edit_all">All</string>
+    <string name="text_edit_copy">Copy</string>
+    <string name="text_edit_cut">Cut</string>
+    <string name="text_edit_paste">Paste</string>
+    <string name="a11y_incognito_toggle">Toggle incognito mode</string>
+    <string name="cat_shortcuts">Personal Shortcuts &amp; Backup</string>
+    <string name="btn_manage_shortcuts">Manage Text Shortcuts</string>
+    <string name="btn_export_data">Export Backup (Local)</string>
+    <string name="btn_import_data">Import Backup (Local)</string>
+    <string name="shortcuts_dialog_title">Text Shortcuts (trigger → text)</string>
+    <string name="shortcuts_add">Add</string>
+    <string name="shortcuts_trigger_hint">Trigger (e.g. almt)</string>
+    <string name="shortcuts_expansion_hint">Expansion text</string>
+    <string name="shortcuts_empty">No shortcuts saved yet.</string>
+    <string name="toast_backup_exported">Backup exported locally</string>
+    <string name="toast_backup_imported">Backup imported (%d shortcuts)</string>
+    <string name="toast_backup_failed">Backup operation failed</string>
 </resources>

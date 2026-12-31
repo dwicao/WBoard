@@ -110,8 +110,6 @@
 
     <string name="cat_voice">Input Suara Indonesia</string>
     <string name="pref_voice_enabled">Tampilkan Tombol Mikrofon</string>
-    <string name="pref_voice_strict_offline">Mode Offline Ketat (Privasi)</string>
-    <string name="pref_voice_strict_offline_desc">Utamakan pengenalan suara di perangkat tanpa jaringan</string>
     <string name="pref_voice_punctuation">Perintah Tanda Baca Suara</string>
     <string name="pref_voice_punctuation_desc">Ubah ucapan “titik”, “koma”, “tanda tanya”, “baris baru”</string>
 
@@ -121,4 +119,23 @@
     <string name="ime_voice_unavailable">Suara ID offline tidak tersedia di perangkat</string>
     <string name="ime_voice_error">Input suara berhenti (%s)</string>
     <string name="ime_password_shield">Mode privat — prediksi &amp; belajar kata mati</string>
+    <string name="text_edit_title">Edit Teks</string>
+    <string name="text_edit_select">Pilih</string>
+    <string name="text_edit_all">Semua</string>
+    <string name="text_edit_copy">Salin</string>
+    <string name="text_edit_cut">Potong</string>
+    <string name="text_edit_paste">Tempel</string>
+    <string name="a11y_incognito_toggle">Aktifkan/matikan mode samaran</string>
+    <string name="cat_shortcuts">Pintasan Teks &amp; Cadangan</string>
+    <string name="btn_manage_shortcuts">Kelola Pintasan Teks</string>
+    <string name="btn_export_data">Ekspor Cadangan (Lokal)</string>
+    <string name="btn_import_data">Impor Cadangan (Lokal)</string>
+    <string name="shortcuts_dialog_title">Pintasan Teks (pemicu → teks)</string>
+    <string name="shortcuts_add">Tambah</string>
+    <string name="shortcuts_trigger_hint">Pemicu (mis. almt)</string>
+    <string name="shortcuts_expansion_hint">Teks lengkap</string>
+    <string name="shortcuts_empty">Belum ada pintasan tersimpan.</string>
+    <string name="toast_backup_exported">Cadangan lokal berhasil diekspor</string>
+    <string name="toast_backup_imported">Cadangan diimpor (%d pintasan)</string>
+    <string name="toast_backup_failed">Operasi cadangan gagal</string>
 </resources>

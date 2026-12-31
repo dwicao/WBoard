@@ -8,6 +8,7 @@ pub enum ModelVariantId {
     TinyQ51,
     BaseQ51,
     SmallQ51,
+    MediumIdQ50,
     LargeV3TurboQ50,
     LargeV3TurboQ80,
 }
@@ -18,6 +19,7 @@ impl ModelVariantId {
             ModelVariantId::TinyQ51 => "tiny_q5_1",
             ModelVariantId::BaseQ51 => "base_q5_1",
             ModelVariantId::SmallQ51 => "small_q5_1",
+            ModelVariantId::MediumIdQ50 => "medium_id_q5_0",
             ModelVariantId::LargeV3TurboQ50 => "large_v3_turbo_q5_0",
             ModelVariantId::LargeV3TurboQ80 => "large_v3_turbo_q8_0",
         }
@@ -28,8 +30,9 @@ impl ModelVariantId {
             ModelVariantId::TinyQ51 => ALL_MODEL_VARIANTS[0],
             ModelVariantId::BaseQ51 => ALL_MODEL_VARIANTS[1],
             ModelVariantId::SmallQ51 => ALL_MODEL_VARIANTS[2],
-            ModelVariantId::LargeV3TurboQ50 => ALL_MODEL_VARIANTS[3],
-            ModelVariantId::LargeV3TurboQ80 => ALL_MODEL_VARIANTS[4],
+            ModelVariantId::MediumIdQ50 => ALL_MODEL_VARIANTS[3],
+            ModelVariantId::LargeV3TurboQ50 => ALL_MODEL_VARIANTS[4],
+            ModelVariantId::LargeV3TurboQ80 => ALL_MODEL_VARIANTS[5],
         }
     }
 }
@@ -50,7 +53,7 @@ pub struct ModelVariantMeta {
     pub sha256: &'static str,
 }
 
-pub const ALL_MODEL_VARIANTS: [ModelVariantMeta; 5] = [
+pub const ALL_MODEL_VARIANTS: [ModelVariantMeta; 6] = [
     ModelVariantMeta {
         id: ModelVariantId::TinyQ51,
         tier_label: "LOW",
@@ -77,6 +80,15 @@ pub const ALL_MODEL_VARIANTS: [ModelVariantMeta; 5] = [
         spec_summary: "Min RAM 6 GB (64-bit) · Sweet-spot terbaik: cepat & akurat ID/gaul",
         size_bytes: 190_085_487,
         sha256: "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb",
+    },
+    ModelVariantMeta {
+        id: ModelVariantId::MediumIdQ50,
+        tier_label: "ID FORMAL",
+        file_name: "ggml-model-medium-id-q5_0.bin",
+        display_name: "Whisper Medium ID Q5_0 (~514 MB)",
+        spec_summary: "Min RAM 8 GB (64-bit) · Fine-tune Bahasa Indonesia baku (Apache 2.0)",
+        size_bytes: 539_212_467,
+        sha256: "da09c51f05f78a727d37325e2d1ad7b78c20597593215276e820cd7fa1e92e0f",
     },
     ModelVariantMeta {
         id: ModelVariantId::LargeV3TurboQ50,
@@ -183,6 +195,7 @@ mod tests {
             "tiny_q5_1",
             "base_q5_1",
             "small_q5_1",
+            "medium_id_q5_0",
             "large_v3_turbo_q5_0",
             "large_v3_turbo_q8_0",
         ];

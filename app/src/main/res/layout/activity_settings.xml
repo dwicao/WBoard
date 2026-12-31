@@ -295,23 +295,6 @@
                 android:textSize="15sp" />
 
             <Switch
-                android:id="@+id/switch_voice_offline"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
-                android:text="@string/pref_voice_strict_offline"
-                android:textColor="@color/wb_text_primary"
-                android:textSize="15sp" />
-
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
-                android:text="@string/pref_voice_strict_offline_desc"
-                android:textColor="@color/wb_text_secondary"
-                android:textSize="12sp" />
-
-            <Switch
                 android:id="@+id/switch_voice_punct"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
@@ -372,6 +355,67 @@
                 android:text="@string/pref_clipboard_history_desc"
                 android:textColor="@color/wb_text_secondary"
                 android:textSize="12sp" />
+        </LinearLayout>
+
+        <!-- Personal Shortcuts & Local Backup -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="14dp"
+            android:layout_marginBottom="16dp"
+            android:background="@drawable/bg_card"
+            android:orientation="vertical"
+            android:padding="16dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/cat_shortcuts"
+                android:textColor="@color/wb_accent"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+
+            <Button
+                android:id="@+id/btn_manage_shortcuts"
+                android:layout_width="match_parent"
+                android:layout_height="40dp"
+                android:layout_marginTop="12dp"
+                android:background="@drawable/bg_button_secondary"
+                android:text="@string/btn_manage_shortcuts"
+                android:textAllCaps="false"
+                android:textColor="@color/wb_text_primary"
+                android:textSize="13sp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/btn_export_data"
+                    android:layout_width="0dp"
+                    android:layout_height="38dp"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_button_secondary"
+                    android:text="@string/btn_export_data"
+                    android:textAllCaps="false"
+                    android:textColor="@color/wb_text_primary"
+                    android:textSize="12sp" />
+
+                <Button
+                    android:id="@+id/btn_import_data"
+                    android:layout_width="0dp"
+                    android:layout_height="38dp"
+                    android:layout_marginStart="6dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_button_secondary"
+                    android:text="@string/btn_import_data"
+                    android:textAllCaps="false"
+                    android:textColor="@color/wb_text_primary"
+                    android:textSize="12sp" />
+            </LinearLayout>
         </LinearLayout>
 
     </LinearLayout>

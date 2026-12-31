@@ -25,6 +25,7 @@ object WhisperModelManager {
         TINY_Q5_1("tiny_q5_1"),
         BASE_Q5_1("base_q5_1"),
         SMALL_Q5_1("small_q5_1"),
+        MEDIUM_ID_Q5_0("medium_id_q5_0"),
         LARGE_V3_TURBO_Q5_0("large_v3_turbo_q5_0"),
         LARGE_V3_TURBO_Q8_0("large_v3_turbo_q8_0");
 
@@ -34,7 +35,11 @@ object WhisperModelManager {
         val specSummary: String get() = meta().specSummary
         val sizeBytes: Long get() = meta().sizeBytes
         val sha256: String get() = meta().sha256
-        val url: String get() = MODEL_DOWNLOAD_BASE_URL + fileName
+        val url: String
+            get() = when (this) {
+                MEDIUM_ID_Q5_0 -> MEDIUM_ID_DOWNLOAD_URL
+                else -> MODEL_DOWNLOAD_BASE_URL + fileName
+            }
 
         private fun meta(): Meta = metaById[id] ?: FALLBACK_META.getValue(id)
 
@@ -50,6 +55,8 @@ object WhisperModelManager {
         companion object {
             private const val MODEL_DOWNLOAD_BASE_URL =
                 "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/"
+            private const val MEDIUM_ID_DOWNLOAD_URL =
+                "https://huggingface.co/rafdiraf/whisper-medium-id-ggml/resolve/main/ggml-model-medium-id-q5_0.bin"
 
             fun fromId(id: String?): ModelVariant =
                 entries.firstOrNull { it.id == id } ?: SMALL_Q5_1
@@ -104,6 +111,14 @@ object WhisperModelManager {
                     specSummary = "Min RAM 6 GB (64-bit) · Sweet-spot terbaik: cepat & akurat ID/gaul",
                     sizeBytes = 190_085_487L,
                     sha256 = "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb"
+                ),
+                "medium_id_q5_0" to Meta(
+                    tierLabel = "ID FORMAL",
+                    fileName = "ggml-model-medium-id-q5_0.bin",
+                    displayName = "Whisper Medium ID Q5_0 (~514 MB)",
+                    specSummary = "Min RAM 8 GB (64-bit) · Fine-tune Bahasa Indonesia baku (Apache 2.0)",
+                    sizeBytes = 539_212_467L,
+                    sha256 = "da09c51f05f78a727d37325e2d1ad7b78c20597593215276e820cd7fa1e92e0f"
                 ),
                 "large_v3_turbo_q5_0" to Meta(
                     tierLabel = "HIGH / TURBO",

@@ -105,6 +105,12 @@ class WBoardKeyboardView @JvmOverloads constructor(
     private var spaceSwipeActive: Boolean = false
     private var spaceSwipeAnchorX: Float = 0f
     private var spaceStepPx = 14f * density
+    private var backspaceSwipeActive: Boolean = false
+    private var backspaceSwipeAnchorX: Float = 0f
+    private var backspaceStepPx = 28f * density
+    private var likelyNextChars: Set<Char> = emptySet()
+    private var splitLayoutEnabled: Boolean = false
+    private var recentEmojis: List<String> = emptyList()
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
 
     // Long-press popup state
@@ -183,6 +189,7 @@ class WBoardKeyboardView @JvmOverloads constructor(
 
     private fun refreshDensityPaints() {
         spaceStepPx = 14f * density
+        backspaceStepPx = 28f * density
         hintPaint.textSize = 9.5f * density
         microIconPaint.strokeWidth = 1.25f * density
     }
@@ -238,6 +245,30 @@ class WBoardKeyboardView @JvmOverloads constructor(
                 listener?.onKeyInput(KeyCode.BACKSPACE, null)
             }
             handler.postDelayed(this, REPEAT_INTERVAL_MS)
+        }
+    }
+
+    fun setLikelyNextChars(chars: Set<Char>) {
+        likelyNextChars = chars
+    }
+
+    fun setSplitLayoutEnabled(enabled: Boolean) {
+        if (splitLayoutEnabled != enabled) {
+            splitLayoutEnabled = enabled
+            if (width > 0 && height > 0) {
+                layoutKeys(width, height)
+                invalidate()
+            }
+        }
+    }
+
+    fun setRecentEmojis(emojis: List<String>) {
+        if (recentEmojis != emojis) {
+            recentEmojis = emojis
+            if (mode == KeyboardMode.EMOJI && width > 0 && height > 0) {
+                layoutKeys(width, height)
+                invalidate()
+            }
         }
     }
 
@@ -333,25 +364,48 @@ class WBoardKeyboardView @JvmOverloads constructor(
         val padBottom = 8f * density
         val rowGap = 6f * density
         val keyGap = 4.5f * density
+        val useSplit = splitLayoutEnabled &&
+            mode != KeyboardMode.NUMERIC &&
+            mode != KeyboardMode.EMOJI &&
+            resources.configuration.screenWidthDp >= 720
+        val splitGap = if (useSplit) totalW * 0.08f else 0f
 
         val availH = totalH - padTop - padBottom - rowGap * (rows.size - 1)
         val rowH = availH / rows.size
 
         for (rIndex in rows.indices) {
-            val row = rows[rIndex]
+            val rawRow = rows[rIndex]
+            val row = if (mode == KeyboardMode.EMOJI && rIndex == 0 && recentEmojis.isNotEmpty()) {
+                rawRow.mapIndexed { idx, spec ->
+                    if (!spec.isSpecial && idx < recentEmojis.size) {
+                        val emoji = recentEmojis[idx]
+                        spec.copy(code = emoji[0].code, label = emoji)
+                    } else {
+                        spec
+                    }
+                }
+            } else {
+                rawRow
+            }
             val totalWeight = row.sumOf { it.weight.toDouble() }.toFloat()
 
             val isNineKeyAlphaRow = mode == KeyboardMode.ALPHA &&
                 ((showNumberRow && rIndex == 2) || (!showNumberRow && rIndex == 1))
-            val sideInset = if (isNineKeyAlphaRow) totalW * 0.048f else 0f
+            val sideInset = if (isNineKeyAlphaRow && !useSplit) totalW * 0.048f else 0f
+            val rowSplitGap = if (useSplit && row.size >= 4) splitGap else 0f
+            val splitIndex = if (rowSplitGap > 0f) (row.size + 1) / 2 else -1
 
             val rowLeft = padH + sideInset
-            val rowAvailW = (totalW - padH * 2f - sideInset * 2f) - keyGap * (row.size - 1)
+            val rowAvailW = (totalW - padH * 2f - sideInset * 2f) - keyGap * (row.size - 1) - rowSplitGap
             val top = padTop + rIndex * (rowH + rowGap)
             val bottom = top + rowH
 
             var cursorX = rowLeft
-            for (spec in row) {
+            for (kIdx in row.indices) {
+                if (kIdx == splitIndex) {
+                    cursorX += rowSplitGap
+                }
+                val spec = row[kIdx]
                 val kw = rowAvailW * (spec.weight / totalWeight)
                 keyBoxes.add(KeyBox(spec, RectF(cursorX, top, cursorX + kw, bottom)))
                 cursorX += kw + keyGap
@@ -767,6 +821,25 @@ class WBoardKeyboardView @JvmOverloads constructor(
                     return true
                 }
 
+                if (cur != null && cur.spec.code == KeyCode.BACKSPACE) {
+                    val dx = x - backspaceSwipeAnchorX
+                    if (!backspaceSwipeActive && dx < -touchSlop) {
+                        backspaceSwipeActive = true
+                        handler.removeCallbacks(backspaceRepeatRunnable)
+                        backspaceSwipeAnchorX = x
+                        invalidate()
+                    } else if (backspaceSwipeActive && dx <= -backspaceStepPx) {
+                        val words = (-dx / backspaceStepPx).toInt()
+                        if (words > 0) {
+                            backspaceSwipeAnchorX -= words * backspaceStepPx
+                            for (w in 0 until words) {
+                                listener?.onDeleteWord()
+                            }
+                        }
+                    }
+                    return true
+                }
+
                 val underFinger = findKeyAt(x, y)
                 if (underFinger != pressedKey && pressedKey?.spec?.code != KeyCode.BACKSPACE) {
                     cancelPendingTimers()
@@ -796,6 +869,7 @@ class WBoardKeyboardView @JvmOverloads constructor(
                 longPressKey = null
                 clearLongPressPopup()
                 spaceSwipeActive = false
+                backspaceSwipeActive = false
                 activePointerId = MotionEvent.INVALID_POINTER_ID
                 invalidate()
             }
@@ -810,6 +884,7 @@ class WBoardKeyboardView @JvmOverloads constructor(
         longPressKey = null
         clearLongPressPopup()
         spaceSwipeActive = false
+        backspaceSwipeActive = false
         backspaceHeldMillis = 0L
 
         val hit = findKeyAt(x, y)
@@ -829,6 +904,7 @@ class WBoardKeyboardView @JvmOverloads constructor(
                     handler.postDelayed(longPressRunnable, LONG_PRESS_DELAY_MS)
                 }
                 hit.spec.code == KeyCode.BACKSPACE -> {
+                    backspaceSwipeAnchorX = x
                     handler.postDelayed(backspaceRepeatRunnable, INITIAL_REPEAT_DELAY_MS)
                 }
                 hit.spec.holdAction != HoldAction.NONE || hit.spec.longPressOptions.isNotEmpty() -> {
@@ -853,7 +929,7 @@ class WBoardKeyboardView @JvmOverloads constructor(
             val key = pressedKey
             if (key != null &&
                 key.spec.code != KeyCode.SHIFT &&
-                !(key.spec.code == KeyCode.BACKSPACE && backspaceHeldMillis > 0L)
+                !(key.spec.code == KeyCode.BACKSPACE && (backspaceHeldMillis > 0L || backspaceSwipeActive))
             ) {
                 commitKey(key)
             }
@@ -862,6 +938,7 @@ class WBoardKeyboardView @JvmOverloads constructor(
         longPressKey = null
         clearLongPressPopup()
         spaceSwipeActive = false
+        backspaceSwipeActive = false
         activePointerId = MotionEvent.INVALID_POINTER_ID
         invalidate()
     }
@@ -895,7 +972,16 @@ class WBoardKeyboardView @JvmOverloads constructor(
                 y > box.rect.bottom -> y - box.rect.bottom
                 else -> 0f
             }
-            val dist = dx * dx + dy * dy
+            var dist = dx * dx + dy * dy
+            if (likelyNextChars.isNotEmpty() &&
+                mode == KeyboardMode.ALPHA &&
+                box.spec.code > 0 &&
+                box.spec.label.length == 1 &&
+                box.spec.label[0].lowercaseChar() in likelyNextChars
+            ) {
+                // Invisible dynamic hit-target bias toward likely next letters.
+                dist *= 0.65f
+            }
             if (dist < bestDist) {
                 bestDist = dist
                 nearest = box

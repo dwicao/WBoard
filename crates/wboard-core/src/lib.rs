@@ -9,6 +9,7 @@
 pub mod audio;
 pub mod clipboard;
 pub mod device;
+pub mod emoji;
 pub mod enter;
 pub mod layouts;
 pub mod lexicon;

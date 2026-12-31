@@ -18,7 +18,7 @@ object CompanionTheme {
         val forcedNight = when (mode) {
             WBoardPrefs.ThemeMode.LIGHT -> false
             WBoardPrefs.ThemeMode.DARK, WBoardPrefs.ThemeMode.AMOLED -> true
-            WBoardPrefs.ThemeMode.AUTO -> return base
+            WBoardPrefs.ThemeMode.AUTO, WBoardPrefs.ThemeMode.MATERIAL_YOU -> return base
         }
         val config = Configuration(base.resources.configuration)
         val nightBit = if (forcedNight) {

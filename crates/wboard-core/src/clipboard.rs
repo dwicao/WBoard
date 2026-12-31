@@ -150,6 +150,63 @@ pub fn unpack_items(packed: &str) -> Vec<(String, bool)> {
     out
 }
 
+/// Extracts a high-value one-tap paste candidate from a fresh clipboard item:
+/// - `"otp"` for standalone 4-8 digit verification codes
+/// - `"url"` for http/https URLs
+/// - `"phone"` for phone numbers (9-15 digits)
+///
+/// Returns `Some((kind, value))` or `None`.
+pub fn extract_smart_chip(raw_text: &str) -> Option<(&'static str, String)> {
+    let trimmed = raw_text.trim();
+    if trimmed.is_empty() || trimmed.chars().count() > 512 {
+        return None;
+    }
+
+    // 1. Direct URL (or first URL token in text)
+    for token in trimmed.split_whitespace() {
+        let lower = token.to_ascii_lowercase();
+        if lower.starts_with("https://") || lower.starts_with("http://") {
+            let cleaned = token.trim_end_matches(['.', ',', ';', ')', ']', '!', '?']);
+            if cleaned.len() > 10 {
+                return Some(("url", cleaned.to_string()));
+            }
+        }
+    }
+
+    // 2. OTP code: whole clip is 4-8 digits, or text mentions otp/kode/code/verifikasi
+    if (4..=8).contains(&trimmed.len()) && trimmed.bytes().all(|b| b.is_ascii_digit()) {
+        return Some(("otp", trimmed.to_string()));
+    }
+    let lower_all = trimmed.to_lowercase();
+    let looks_like_otp_msg = lower_all.contains("otp")
+        || lower_all.contains("kode")
+        || lower_all.contains("code")
+        || lower_all.contains("verifikasi")
+        || lower_all.contains("pin");
+    if looks_like_otp_msg {
+        for raw_tok in trimmed.split(|c: char| !c.is_ascii_digit()) {
+            if (4..=8).contains(&raw_tok.len()) {
+                return Some(("otp", raw_tok.to_string()));
+            }
+        }
+    }
+
+    // 3. Phone number (standalone or mostly phone chars, 9-15 digits)
+    let compact: String = trimmed
+        .chars()
+        .filter(|c| c.is_ascii_digit() || *c == '+')
+        .collect();
+    let only_phone_chars = trimmed
+        .chars()
+        .all(|c| c.is_ascii_digit() || matches!(c, '+' | '-' | ' ' | '(' | ')'));
+    let digit_count = compact.bytes().filter(|b| b.is_ascii_digit()).count();
+    if only_phone_chars && (9..=15).contains(&digit_count) {
+        return Some(("phone", compact));
+    }
+
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -233,5 +290,26 @@ mod tests {
         let huge = "x".repeat(MAX_CLIP_CHARS + 1);
         assert!(!store.record_clip(Some(&huge), false));
         assert!(store.items().is_empty());
+    }
+
+    #[test]
+    fn extract_smart_chip_detects_otp_url_and_phone() {
+        assert_eq!(
+            extract_smart_chip("482910"),
+            Some(("otp", "482910".to_string()))
+        );
+        assert_eq!(
+            extract_smart_chip("Kode OTP kamu adalah 739201. Jangan bagikan."),
+            Some(("otp", "739201".to_string()))
+        );
+        assert_eq!(
+            extract_smart_chip("cek https://github.com/dwicao/WBoard."),
+            Some(("url", "https://github.com/dwicao/WBoard".to_string()))
+        );
+        assert_eq!(
+            extract_smart_chip("+62 812-3456-7890"),
+            Some(("phone", "+6281234567890".to_string()))
+        );
+        assert_eq!(extract_smart_chip("halo apa kabar"), None);
     }
 }

@@ -14,7 +14,11 @@ class IndonesianPredictionEngine : AutoCloseable {
     data class Suggestion(
         val text: String,
         val isCorrection: Boolean = false,
-        val isVerbatim: Boolean = false
+        val isVerbatim: Boolean = false,
+        val commitTextOverride: String? = null,
+        val appendSpace: Boolean = true,
+        val isActionChip: Boolean = false,
+        val actionKind: String? = null
     )
 
     data class PredictionResult(

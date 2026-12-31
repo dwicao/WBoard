@@ -2,6 +2,8 @@ package com.wboard.ime.ui
 
 import android.content.Context
 import android.content.res.Configuration
+import android.os.Build
+import androidx.core.content.ContextCompat
 import com.wboard.ime.bridge.WBoardRust
 import com.wboard.ime.prefs.WBoardPrefs
 
@@ -64,22 +66,70 @@ data class KeyboardTheme(
             val nightMask = context.resources.configuration.uiMode and
                 Configuration.UI_MODE_NIGHT_MASK
             val isNight = nightMask == Configuration.UI_MODE_NIGHT_YES
+            if (mode == WBoardPrefs.ThemeMode.MATERIAL_YOU &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+            ) {
+                resolveMaterialYou(context, isNight)?.let { return it }
+            }
             if (!WBoardRust.available) {
                 return when (mode) {
                     WBoardPrefs.ThemeMode.LIGHT -> LIGHT
                     WBoardPrefs.ThemeMode.DARK -> DARK
                     WBoardPrefs.ThemeMode.AMOLED -> AMOLED
-                    WBoardPrefs.ThemeMode.AUTO -> if (isNight) DARK else LIGHT
+                    WBoardPrefs.ThemeMode.AUTO, WBoardPrefs.ThemeMode.MATERIAL_YOU ->
+                        if (isNight) DARK else LIGHT
                 }
             }
             val fallback = when (mode) {
                 WBoardPrefs.ThemeMode.LIGHT -> LIGHT_ARRAY
                 WBoardPrefs.ThemeMode.DARK -> DARK_ARRAY
                 WBoardPrefs.ThemeMode.AMOLED -> AMOLED_ARRAY
-                WBoardPrefs.ThemeMode.AUTO -> if (isNight) DARK_ARRAY else LIGHT_ARRAY
+                WBoardPrefs.ThemeMode.AUTO, WBoardPrefs.ThemeMode.MATERIAL_YOU ->
+                    if (isNight) DARK_ARRAY else LIGHT_ARRAY
             }
             return fromRustArray(resolveArray(mode.ordinal, isNight), fallback)
         }
+
+        private fun resolveMaterialYou(context: Context, isNight: Boolean): KeyboardTheme? =
+            runCatching {
+                fun sys(resId: Int): Int = ContextCompat.getColor(context, resId)
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return null
+                if (isNight) {
+                    KeyboardTheme(
+                        isDark = true,
+                        background = sys(android.R.color.system_neutral1_900),
+                        stripBackground = sys(android.R.color.system_neutral1_900),
+                        keyBg = sys(android.R.color.system_neutral1_800),
+                        keyPressedBg = sys(android.R.color.system_neutral2_700),
+                        specialKeyBg = sys(android.R.color.system_neutral2_800),
+                        accentBg = sys(android.R.color.system_accent1_200),
+                        accentText = sys(android.R.color.system_accent1_900),
+                        textPrimary = sys(android.R.color.system_neutral1_50),
+                        textSecondary = sys(android.R.color.system_neutral2_300),
+                        chipHighlightBg = sys(android.R.color.system_accent1_800),
+                        divider = sys(android.R.color.system_neutral2_700),
+                        popupBg = sys(android.R.color.system_neutral2_700),
+                        voiceActiveBg = sys(android.R.color.system_accent1_200)
+                    )
+                } else {
+                    KeyboardTheme(
+                        isDark = false,
+                        background = sys(android.R.color.system_neutral1_100),
+                        stripBackground = sys(android.R.color.system_neutral1_100),
+                        keyBg = sys(android.R.color.system_neutral1_0),
+                        keyPressedBg = sys(android.R.color.system_neutral2_200),
+                        specialKeyBg = sys(android.R.color.system_neutral2_100),
+                        accentBg = sys(android.R.color.system_accent1_600),
+                        accentText = sys(android.R.color.system_neutral1_0),
+                        textPrimary = sys(android.R.color.system_neutral1_900),
+                        textSecondary = sys(android.R.color.system_neutral2_600),
+                        chipHighlightBg = sys(android.R.color.system_accent1_100),
+                        divider = sys(android.R.color.system_neutral2_200),
+                        popupBg = sys(android.R.color.system_neutral1_0),
+                        voiceActiveBg = sys(android.R.color.system_accent1_600)
+                    )
+                }
+            }.getOrNull()
 
         private fun resolveArray(modeOrdinal: Int, isNight: Boolean): IntArray? {
             if (!WBoardRust.available) return null

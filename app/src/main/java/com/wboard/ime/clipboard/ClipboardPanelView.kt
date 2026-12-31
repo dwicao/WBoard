@@ -31,6 +31,8 @@ class ClipboardPanelView @JvmOverloads constructor(
         fun onClipPinToggle(text: String)
         fun onClipboardClearAll()
         fun onClipboardClose()
+        fun onOpenTextEdit()
+        fun onToggleIncognito()
     }
 
     var listener: Listener? = null
@@ -42,10 +44,13 @@ class ClipboardPanelView @JvmOverloads constructor(
     private val density: Float
         get() = resources.displayMetrics.density
     private val titleView: TextView
+    private val incognitoButton: Button
+    private val textEditButton: Button
     private val clearButton: Button
     private val closeButton: Button
     private val listContainer: LinearLayout
     private val emptyView: TextView
+    private var incognitoActive: Boolean = false
 
     init {
         orientation = VERTICAL
@@ -63,6 +68,38 @@ class ClipboardPanelView @JvmOverloads constructor(
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             setTypeface(null, Typeface.BOLD)
             layoutParams = LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f)
+        }
+
+        incognitoButton = Button(context).apply {
+            text = "🕵"
+            isAllCaps = false
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            contentDescription = context.getString(R.string.a11y_incognito_toggle)
+            minHeight = 0
+            minimumHeight = 0
+            minWidth = 0
+            minimumWidth = 0
+            setPadding((9 * density).toInt(), (4 * density).toInt(), (9 * density).toInt(), (4 * density).toInt())
+            layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
+                marginEnd = (6 * density).toInt()
+            }
+            setOnClickListener { listener?.onToggleIncognito() }
+        }
+
+        textEditButton = Button(context).apply {
+            text = "✎"
+            isAllCaps = false
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            contentDescription = context.getString(R.string.text_edit_title)
+            minHeight = 0
+            minimumHeight = 0
+            minWidth = 0
+            minimumWidth = 0
+            setPadding((10 * density).toInt(), (4 * density).toInt(), (10 * density).toInt(), (4 * density).toInt())
+            layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
+                marginEnd = (6 * density).toInt()
+            }
+            setOnClickListener { listener?.onOpenTextEdit() }
         }
 
         clearButton = Button(context).apply {
@@ -90,6 +127,8 @@ class ClipboardPanelView @JvmOverloads constructor(
         }
 
         header.addView(titleView)
+        header.addView(incognitoButton)
+        header.addView(textEditButton)
         header.addView(clearButton)
         header.addView(closeButton)
         addView(header, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
@@ -122,10 +161,21 @@ class ClipboardPanelView @JvmOverloads constructor(
         }
     }
 
+    fun setIncognitoState(active: Boolean) {
+        incognitoActive = active
+        incognitoButton.setTextColor(if (active) theme.accentText else theme.textSecondary)
+        incognitoButton.background = roundedBg(if (active) theme.accentBg else theme.specialKeyBg, 8f)
+    }
+
     fun applyTheme(newTheme: KeyboardTheme) {
         theme = newTheme
         setBackgroundColor(theme.background)
         titleView.setTextColor(theme.textPrimary)
+
+        setIncognitoState(incognitoActive)
+
+        textEditButton.setTextColor(theme.textPrimary)
+        textEditButton.background = roundedBg(theme.specialKeyBg, 8f)
 
         clearButton.setTextColor(theme.textSecondary)
         clearButton.background = roundedBg(theme.specialKeyBg, 8f)

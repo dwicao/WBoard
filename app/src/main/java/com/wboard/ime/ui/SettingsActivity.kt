@@ -1,20 +1,26 @@
 package com.wboard.ime.ui
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Context
+import android.content.Intent
 import android.os.Bundle
 import android.view.View
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
 import android.widget.Spinner
 import android.widget.Switch
+import android.widget.TextView
 import android.widget.Toast
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import com.wboard.ime.R
 import com.wboard.ime.prediction.UserBigramStore
 import com.wboard.ime.prediction.UserLexiconStore
+import com.wboard.ime.prediction.UserShortcutsStore
 import com.wboard.ime.prefs.WBoardPrefs
 
 class SettingsActivity : Activity() {
@@ -22,6 +28,7 @@ class SettingsActivity : Activity() {
     private lateinit var prefs: WBoardPrefs
     private lateinit var userLexiconStore: UserLexiconStore
     private lateinit var userBigramStore: UserBigramStore
+    private lateinit var userShortcutsStore: UserShortcutsStore
 
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(CompanionTheme.wrapBaseContext(newBase))
@@ -34,6 +41,7 @@ class SettingsActivity : Activity() {
         prefs = WBoardPrefs(this)
         userLexiconStore = UserLexiconStore(this)
         userBigramStore = UserBigramStore(this)
+        userShortcutsStore = UserShortcutsStore(this)
 
         val root = findViewById<View>(R.id.settings_root)
         ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
@@ -60,6 +68,151 @@ class SettingsActivity : Activity() {
                 Toast.LENGTH_SHORT
             ).show()
         }
+
+        findViewById<Button>(R.id.btn_manage_shortcuts).setOnClickListener {
+            showShortcutsDialog()
+        }
+
+        findViewById<Button>(R.id.btn_export_data).setOnClickListener {
+            val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TITLE, "wboard_shortcuts_backup.tsv")
+            }
+            startActivityForResult(intent, REQ_EXPORT_BACKUP)
+        }
+
+        findViewById<Button>(R.id.btn_import_data).setOnClickListener {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "text/*"
+            }
+            startActivityForResult(intent, REQ_IMPORT_BACKUP)
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        val uri = data?.data ?: return
+        if (resultCode != RESULT_OK) return
+        when (requestCode) {
+            REQ_EXPORT_BACKUP -> {
+                val ok = runCatching {
+                    contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(userShortcutsStore.exportTsv().toByteArray(Charsets.UTF_8))
+                    }
+                }.isSuccess
+                Toast.makeText(
+                    this,
+                    getString(if (ok) R.string.toast_backup_exported else R.string.toast_backup_failed),
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+            REQ_IMPORT_BACKUP -> {
+                val count = runCatching {
+                    contentResolver.openInputStream(uri)?.use { input ->
+                        userShortcutsStore.importTsv(input.bufferedReader(Charsets.UTF_8).readText())
+                    } ?: 0
+                }.getOrElse { -1 }
+                if (count >= 0) {
+                    prefs.notifyShortcutsUpdated()
+                    Toast.makeText(
+                        this,
+                        getString(R.string.toast_backup_imported, count),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                } else {
+                    Toast.makeText(this, getString(R.string.toast_backup_failed), Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    private fun showShortcutsDialog() {
+        val d = resources.displayMetrics.density
+        val pad = (16 * d).toInt()
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad / 2, pad, pad / 2)
+        }
+        val triggerInput = EditText(this).apply {
+            hint = getString(R.string.shortcuts_trigger_hint)
+            isSingleLine = true
+        }
+        val expansionInput = EditText(this).apply {
+            hint = getString(R.string.shortcuts_expansion_hint)
+        }
+        container.addView(triggerInput)
+        container.addView(expansionInput)
+
+        val entries = userShortcutsStore.load()
+        if (entries.isEmpty()) {
+            container.addView(
+                TextView(this).apply {
+                    text = getString(R.string.shortcuts_empty)
+                    setPadding(0, (8 * d).toInt(), 0, 0)
+                }
+            )
+        } else {
+            for ((k, v) in entries) {
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    setPadding(0, (6 * d).toInt(), 0, 0)
+                }
+                row.addView(
+                    TextView(this).apply {
+                        text = "$k → $v"
+                        layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+                    }
+                )
+                row.addView(
+                    Button(this).apply {
+                        text = "✕"
+                        isAllCaps = false
+                        minWidth = 0
+                        minimumWidth = 0
+                        tag = k
+                        setOnClickListener {
+                            userShortcutsStore.remove(k)
+                            prefs.notifyShortcutsUpdated()
+                            showShortcutsDialog()
+                        }
+                    }
+                )
+                container.addView(row)
+            }
+        }
+
+        val builder = AlertDialog.Builder(this)
+            .setTitle(R.string.shortcuts_dialog_title)
+            .setView(container)
+            .setPositiveButton(R.string.shortcuts_add) { _, _ ->
+                val trig = triggerInput.text.toString().trim()
+                val exp = expansionInput.text.toString().trim()
+                if (trig.isNotEmpty() && exp.isNotEmpty()) {
+                    userShortcutsStore.put(trig, exp)
+                    prefs.notifyShortcutsUpdated()
+                }
+            }
+            .setNegativeButton(android.R.string.cancel, null)
+        val dialog = builder.create()
+        for (i in 0 until container.childCount) {
+            val child = container.getChildAt(i)
+            if (child is LinearLayout && child.childCount >= 2) {
+                val delBtn = child.getChildAt(1) as? Button
+                val existingClick = delBtn?.tag as? String
+                if (existingClick != null) {
+                    delBtn.setOnClickListener {
+                        userShortcutsStore.remove(existingClick)
+                        prefs.notifyShortcutsUpdated()
+                        dialog.dismiss()
+                        showShortcutsDialog()
+                    }
+                }
+            }
+        }
+        dialog.show()
     }
 
     private fun setupSpinners() {
@@ -159,7 +312,6 @@ class SettingsActivity : Activity() {
         bindSwitch(R.id.switch_learn_words, prefs.learnWordsLocally) { prefs.learnWordsLocally = it }
 
         bindSwitch(R.id.switch_voice_enabled, prefs.voiceInputEnabled) { prefs.voiceInputEnabled = it }
-        bindSwitch(R.id.switch_voice_offline, prefs.voiceStrictOffline) { prefs.voiceStrictOffline = it }
         bindSwitch(R.id.switch_voice_punct, prefs.voicePunctuationEnabled) { prefs.voicePunctuationEnabled = it }
 
         bindSwitch(R.id.switch_clipboard_enabled, prefs.clipboardEnabled) { prefs.clipboardEnabled = it }
@@ -171,5 +323,10 @@ class SettingsActivity : Activity() {
             isChecked = initial
             setOnCheckedChangeListener { _, checked -> onChanged(checked) }
         }
+    }
+
+    companion object {
+        private const val REQ_EXPORT_BACKUP = 4101
+        private const val REQ_IMPORT_BACKUP = 4102
     }
 }

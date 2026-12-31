@@ -19,7 +19,8 @@ class WBoardPrefs(context: Context) {
         AUTO("auto", "System Default"),
         LIGHT("light", "Light Minimal"),
         DARK("dark", "Dark Slate"),
-        AMOLED("amoled", "AMOLED Black");
+        AMOLED("amoled", "AMOLED Black"),
+        MATERIAL_YOU("material_you", "Material You");
 
         companion object {
             fun fromKey(key: String?): ThemeMode {
@@ -28,6 +29,7 @@ class WBoardPrefs(context: Context) {
                         "light" -> LIGHT
                         "dark" -> DARK
                         "amoled" -> AMOLED
+                        "material_you" -> MATERIAL_YOU
                         else -> AUTO
                     }
                 }
@@ -232,15 +234,6 @@ class WBoardPrefs(context: Context) {
         get() = prefs.getBoolean(KEY_VOICE_ENABLED, true)
         set(value) = prefs.edit().putBoolean(KEY_VOICE_ENABLED, value).apply()
 
-    /**
-     * When true, enforces on-device recognition on Android 12+ without fallback.
-     * Defaults to false (Prefer Offline with automatic fallback) so Indonesian voice
-     * works out-of-the-box even if an offline id-ID pack is not yet downloaded.
-     */
-    var voiceStrictOffline: Boolean
-        get() = prefs.getBoolean(KEY_VOICE_STRICT_OFFLINE, false)
-        set(value) = prefs.edit().putBoolean(KEY_VOICE_STRICT_OFFLINE, value).apply()
-
     var voicePunctuationEnabled: Boolean
         get() = prefs.getBoolean(KEY_VOICE_PUNCTUATION, true)
         set(value) = prefs.edit().putBoolean(KEY_VOICE_PUNCTUATION, value).apply()
@@ -258,6 +251,31 @@ class WBoardPrefs(context: Context) {
     var whisperModelId: String
         get() = prefs.getString(KEY_WHISPER_MODEL, "tiny_q5_1") ?: "tiny_q5_1"
         set(value) = prefs.edit().putString(KEY_WHISPER_MODEL, value).apply()
+
+    /** MRU list of recently used emojis (max 16, stored locally). */
+    fun getRecentEmojis(): List<String> {
+        val raw = prefs.getString(KEY_RECENT_EMOJIS, "") ?: return emptyList()
+        if (raw.isEmpty()) return emptyList()
+        return raw.split('\u001F').filter { it.isNotEmpty() }
+    }
+
+    fun recordRecentEmoji(emoji: String) {
+        if (emoji.isBlank()) return
+        val list = getRecentEmojis().toMutableList()
+        list.remove(emoji)
+        list.add(0, emoji)
+        val trimmed = list.take(16)
+        prefs.edit().putString(KEY_RECENT_EMOJIS, trimmed.joinToString("\u001F")).apply()
+    }
+
+    /** Bump signal so Settings changes to shortcuts reload immediately in IME. */
+    var shortcutsUpdatedAt: Long
+        get() = prefs.getLong(KEY_SHORTCUTS_UPDATED_AT, 0L)
+        set(value) = prefs.edit().putLong(KEY_SHORTCUTS_UPDATED_AT, value).apply()
+
+    fun notifyShortcutsUpdated() {
+        shortcutsUpdatedAt = System.currentTimeMillis()
+    }
 
     fun registerListener(listener: SharedPreferences.OnSharedPreferenceChangeListener) {
         prefs.registerOnSharedPreferenceChangeListener(listener)
@@ -281,7 +299,6 @@ class WBoardPrefs(context: Context) {
         private const val KEY_DOUBLE_SPACE_PERIOD = "double_space_period"
         private const val KEY_LEARN_WORDS = "learn_words"
         private const val KEY_VOICE_ENABLED = "voice_enabled"
-        private const val KEY_VOICE_STRICT_OFFLINE = "voice_strict_offline"
         private const val KEY_VOICE_PUNCTUATION = "voice_punctuation"
         private const val KEY_CLIPBOARD_ENABLED = "clipboard_enabled"
         private const val KEY_CLIPBOARD_HISTORY = "clipboard_history"
@@ -290,6 +307,8 @@ class WBoardPrefs(context: Context) {
         private const val KEY_HAPTIC_INTENSITY = "haptic_intensity"
         private const val KEY_ONE_HANDED = "one_handed"
         private const val KEY_APP_HEIGHTS = "app_heights"
+        private const val KEY_RECENT_EMOJIS = "recent_emojis"
+        private const val KEY_SHORTCUTS_UPDATED_AT = "shortcuts_updated_at"
         const val KEY_LEARNED_CLEARED_AT = "learned_cleared_at"
     }
 }

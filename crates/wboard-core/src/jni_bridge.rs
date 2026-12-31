@@ -12,6 +12,7 @@ use jni::JNIEnv;
 use crate::audio;
 use crate::clipboard::{self, ClipboardHistoryStore};
 use crate::device;
+use crate::emoji;
 use crate::enter;
 use crate::layouts::{self, KeyboardMode};
 use crate::lexicon;
@@ -768,4 +769,28 @@ pub extern "system" fn Java_com_wboard_ime_bridge_WBoardRust_nativeIsSafeApkUrl<
 ) -> sys::jboolean {
     let url = rust_string(&mut env, &url);
     updater::is_safe_apk_url(&url) as sys::jboolean
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_wboard_ime_bridge_WBoardRust_nativeExtractSmartChip<'local>(
+    mut env: JNIEnv<'local>,
+    _this: JObject<'local>,
+    text: JString<'local>,
+) -> JString<'local> {
+    let text = rust_string(&mut env, &text);
+    let packed = match clipboard::extract_smart_chip(&text) {
+        Some((kind, value)) => format!("{kind}{SEP}{value}"),
+        None => String::new(),
+    };
+    java_string(&mut env, &packed)
+}
+
+#[no_mangle]
+pub extern "system" fn Java_com_wboard_ime_bridge_WBoardRust_nativePredictEmoji<'local>(
+    mut env: JNIEnv<'local>,
+    _this: JObject<'local>,
+    word: JString<'local>,
+) -> JString<'local> {
+    let word = rust_string(&mut env, &word);
+    java_string(&mut env, emoji::predict_emoji(&word))
 }

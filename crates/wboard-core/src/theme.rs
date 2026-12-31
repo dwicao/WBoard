@@ -17,6 +17,7 @@ pub enum ThemeMode {
     Light = 1,
     Dark = 2,
     Amoled = 3,
+    MaterialYou = 4,
 }
 
 impl ThemeMode {
@@ -25,6 +26,7 @@ impl ThemeMode {
             1 => ThemeMode::Light,
             2 => ThemeMode::Dark,
             3 => ThemeMode::Amoled,
+            4 => ThemeMode::MaterialYou,
             _ => ThemeMode::Auto,
         }
     }
@@ -106,7 +108,7 @@ impl KeyboardTheme {
             ThemeMode::Light => KeyboardTheme::LIGHT,
             ThemeMode::Dark => KeyboardTheme::DARK,
             ThemeMode::Amoled => KeyboardTheme::AMOLED,
-            ThemeMode::Auto => {
+            ThemeMode::Auto | ThemeMode::MaterialYou => {
                 if is_system_night {
                     KeyboardTheme::DARK
                 } else {

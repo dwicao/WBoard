@@ -108,6 +108,8 @@ object WBoardRust {
     @JvmStatic external fun nativeSanitizeTranscript(rawText: String): String
     @JvmStatic external fun nativeParseManifest(rawJson: String): String
     @JvmStatic external fun nativeIsSafeApkUrl(url: String): Boolean
+    @JvmStatic external fun nativeExtractSmartChip(text: String): String
+    @JvmStatic external fun nativePredictEmoji(word: String): String
 
     /** Field separator used by every packed Rust result. */
     const val SEP: Char = '\u001F'
