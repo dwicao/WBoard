@@ -295,23 +295,6 @@
                 android:textSize="15sp" />
 
             <Switch
-                android:id="@+id/switch_voice_offline"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
-                android:text="@string/pref_voice_strict_offline"
-                android:textColor="@color/wb_text_primary"
-                android:textSize="15sp" />
-
-            <TextView
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
-                android:text="@string/pref_voice_strict_offline_desc"
-                android:textColor="@color/wb_text_secondary"
-                android:textSize="12sp" />
-
-            <Switch
                 android:id="@+id/switch_voice_punct"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"

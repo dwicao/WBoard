@@ -117,8 +117,6 @@
 
     <string name="cat_voice">Indonesian Voice Input</string>
     <string name="pref_voice_enabled">Show Voice Mic Button</string>
-    <string name="pref_voice_strict_offline">Strict Offline Mode (Privacy)</string>
-    <string name="pref_voice_strict_offline_desc">Prefer or require on-device recognition without network fallback</string>
     <string name="pref_voice_punctuation">Voice Punctuation Commands</string>
     <string name="pref_voice_punctuation_desc">Convert spoken “titik”, “koma”, “tanda tanya”, “baris baru”</string>
 

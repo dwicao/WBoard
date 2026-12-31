@@ -159,7 +159,6 @@ class SettingsActivity : Activity() {
         bindSwitch(R.id.switch_learn_words, prefs.learnWordsLocally) { prefs.learnWordsLocally = it }
 
         bindSwitch(R.id.switch_voice_enabled, prefs.voiceInputEnabled) { prefs.voiceInputEnabled = it }
-        bindSwitch(R.id.switch_voice_offline, prefs.voiceStrictOffline) { prefs.voiceStrictOffline = it }
         bindSwitch(R.id.switch_voice_punct, prefs.voicePunctuationEnabled) { prefs.voicePunctuationEnabled = it }
 
         bindSwitch(R.id.switch_clipboard_enabled, prefs.clipboardEnabled) { prefs.clipboardEnabled = it }

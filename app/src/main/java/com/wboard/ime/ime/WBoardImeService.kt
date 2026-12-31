@@ -282,7 +282,9 @@ class WBoardImeService : InputMethodService(),
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
-        if (level >= TRIM_MEMORY_BACKGROUND) {
+        // Keep the Whisper model warm across normal app switches; only release
+        // it under real memory pressure (foreground critical or deep background).
+        if (level == TRIM_MEMORY_RUNNING_CRITICAL || level >= TRIM_MEMORY_MODERATE) {
             voiceController.unloadModel()
         }
     }
@@ -341,6 +343,10 @@ class WBoardImeService : InputMethodService(),
         if (composingWord.isNotEmpty()) {
             composingWord.setLength(0)
             ic.setComposingText("", 1)
+            ic.finishComposingText()
+            extractPreviousWordFromCursor()
+            updateAutoCapitalization()
+            refreshKeyboardView()
             refreshSuggestions()
             return
         }
@@ -1049,7 +1055,10 @@ class WBoardImeService : InputMethodService(),
 
     private fun applyPreviousContextFrom(before: String) {
         val trimmed = before.trimEnd()
-        if (trimmed.isEmpty() || isSentenceBoundaryChar(before.lastOrNull(), includeNewline = true)) {
+        if (trimmed.isEmpty() ||
+            isSentenceBoundaryChar(before.lastOrNull(), includeNewline = true) ||
+            isSentenceBoundaryChar(trimmed.lastOrNull(), includeNewline = true)
+        ) {
             previousWord = null
             previousPreviousWord = null
             return

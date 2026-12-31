@@ -1,11 +1,12 @@
 {
-  "version": "1.4.0",
-  "versionCode": 20,
-  "apkUrl": "https://github.com/dwicao/WBoard/releases/download/v1.4.0/WBoard-v1.4.0-release.apk",
+  "version": "1.4.1",
+  "versionCode": 21,
+  "apkUrl": "https://github.com/dwicao/WBoard/releases/download/v1.4.1/WBoard-v1.4.1-release.apk",
   "sizeBytes": 0,
   "sha256": "",
   "releasedAt": "2026-12-31",
   "notes": [
+    "Voice-to-text jauh lebih cepat & bersih (Wave 1): aktifkan Flash Attention, ukuran audio_ctx dinamis sesuai durasi bicara (menghindari pemrosesan penuh 30 detik untuk dikte pendek), temperature_inc=0.0 (tanpa retry 6×), single_segment + suppress_nst + max_tokens=128, deteksi core besar ARM64 untuk threading, auto-endpoint lebih responsif (~1,47s→~0,90s, chunk 32ms), kompresi jeda diam tengah (>600ms→240ms) & normalisasi suara pelan di audio.rs, prompt Indonesia natural, cache model tetap hangat saat pindah app biasa, serta pilihan model baru Whisper Medium ID Q5_0 (fine-tune Bahasa Indonesia baku, Apache 2.0). Ikut memperbaiki cleanup kecil: hapus toggle mati Mode Offline Ketat, reset composing pada onDeleteWord, reset konteks setelah akhir kalimat ('. ', '? ', '! '), dan catatan rilis otomatis dari version.json",
     "Kosakata & akurasi prediksi jauh lebih kaya: unigram naik dari 58.908 menjadi 78.001 kata dengan kurva frekuensi Zipf nyata dari ~955 ribu kalimat bahasa Indonesia asli (OPUS TED2020, News-Commentary, Wikimedia, OpenSubtitles slice, Tatoeba, FrequencyWords, kamus-alay), menghilangkan penumpukan 23 ribu kata di skor 180 dan menambah kosakata modern/digital/kuliner/religi. Bigram diperluas 10,5× (522→5.499 konteks, top-12 pengikut) dan trigram diganti penuh dengan data nyata (12.000 konteks), menggantikan template sintetis lama. Shorthand agresif (otw, mulu, sabi, ass, slm) dirapikan dan ditambah singkatan Indonesia yang jelas. Hasil eval CI: next-word top-1 3,49%→6,52% (top-3 8,97%→12,65%), konteks dua kata top-1 3,56%→6,91% (top-3 8,59%→13,19%), completion top-3 47,33%→55,75%, serta suggest rata-rata lebih cepat (~260→168µs) dan koreksi typo ~38% lebih cepat (~19→11,8ms)",
     "Perbaikan prediksi teks saat menghapus huruf (backspace) atau melanjutkan mengetik di kata yang sudah di-commit: kata yang tersisa (mis. 'selamat'→'selama', setelah spasi+backspace, hide/buka ulang keyboard, pindah mode, atau tap saran) kini otomatis di-recompose lewat setComposingRegion dengan konteks kata sebelumnya tetap terjaga, sehingga prediksi/koreksi bekerja untuk kata yang terpotong — termasuk guarding finishComposingText() saat editor tidak melaporkan composing region (-1, -1) dan tetap aman di kolom password, URL/email, hashtag, serta tengah kata",
     "Perbaikan duplikasi teks saat keyboard mengecil/hilang: kata yang sedang diketik (mis. 'hallo') kini ter-commit tepat satu kali — sebelumnya menjadi 'hallohallo' di setiap hide karena commit ulang teks yang sudah diselesaikan editor. Jalur commit lain (pindah mode, voice, clipboard) tidak berubah",

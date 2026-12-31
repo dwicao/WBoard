@@ -110,8 +110,6 @@
 
     <string name="cat_voice">Input Suara Indonesia</string>
     <string name="pref_voice_enabled">Tampilkan Tombol Mikrofon</string>
-    <string name="pref_voice_strict_offline">Mode Offline Ketat (Privasi)</string>
-    <string name="pref_voice_strict_offline_desc">Utamakan pengenalan suara di perangkat tanpa jaringan</string>
     <string name="pref_voice_punctuation">Perintah Tanda Baca Suara</string>
     <string name="pref_voice_punctuation_desc">Ubah ucapan “titik”, “koma”, “tanda tanya”, “baris baru”</string>
 

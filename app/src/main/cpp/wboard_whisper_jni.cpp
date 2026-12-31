@@ -1,6 +1,7 @@
 #include <jni.h>
 #include <android/log.h>
 #include <algorithm>
+#include <cstdint>
 #include <string>
 #include "whisper.h"
 
@@ -21,6 +22,7 @@ Java_com_wboard_ime_voice_WhisperEngine_nativeInit(
 
     struct whisper_context_params cparams = whisper_context_default_params();
     cparams.use_gpu = false;
+    cparams.flash_attn = true;
 
     struct whisper_context *ctx = whisper_init_from_file_with_params(modelPath, cparams);
     env->ReleaseStringUTFChars(modelPathStr, modelPath);
@@ -78,9 +80,21 @@ Java_com_wboard_ime_voice_WhisperEngine_nativeTranscribe(
     params.translate = false;
     params.no_context = true;
     params.no_timestamps = true;
-    params.single_segment = false;
+    params.single_segment = true;
     params.suppress_blank = true;
-    params.n_threads = std::max(1, std::min(4, static_cast<int>(numThreads)));
+    params.suppress_nst = true;
+    params.temperature = 0.0f;
+    params.temperature_inc = 0.0f;
+    params.max_tokens = 128;
+    const int fullCtx = whisper_model_n_audio_ctx(ctx);
+    if (fullCtx > 0) {
+        const int rawFrames = static_cast<int>(
+                (static_cast<int64_t>(nSamples) * fullCtx) / (30LL * 16000LL));
+        const int padded = rawFrames + 192;
+        const int rounded = ((padded + 63) / 64) * 64;
+        params.audio_ctx = std::min(fullCtx, std::max(384, rounded));
+    }
+    params.n_threads = std::max(1, std::min(6, static_cast<int>(numThreads)));
     params.language = (langC != nullptr && langC[0] != '\0') ? langC : "id";
     params.initial_prompt = (promptC != nullptr && promptC[0] != '\0') ? promptC : nullptr;
 

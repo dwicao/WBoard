@@ -134,11 +134,23 @@ jobs:
           with open("out/version.json", "w", encoding="utf-8") as f:
               json.dump(data, f, indent=2, ensure_ascii=False)
               f.write("\n")
+          latest_note = (data.get("notes") or [""])[0]
+          body = (
+              "Minimalist, lightweight, privacy-first Android keyboard with native in-app "
+              "Indonesian (`id-ID`) voice input, on-device text prediction, and private clipboard.\n\n"
+              f"### Highlights ({tag})\n\n"
+              f"{latest_note}\n\n"
+              "- Signed with the standard AOSP `testkey` (`a40da80a59d170caa950cf15c18c454d47a39b26989d8b640ecd745ba71bf5dc`)\n"
+              "- Zero background network traffic or telemetry\n"
+          )
+          with open("out/release_body.md", "w", encoding="utf-8") as f:
+              f.write(body)
           '
           ls -lh out/
           echo "apk=$OUT" >> "$GITHUB_OUTPUT"
           echo "sha=out/WBoard-${TAG}-release.apk.sha256" >> "$GITHUB_OUTPUT"
           echo "manifest=out/version.json" >> "$GITHUB_OUTPUT"
+          echo "body_path=out/release_body.md" >> "$GITHUB_OUTPUT"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
       - name: Publish GitHub Release
@@ -147,13 +159,7 @@ jobs:
           tag_name: ${{ steps.pkg.outputs.tag }}
           name: WBoard ${{ steps.pkg.outputs.tag }}
           generate_release_notes: true
-          body: |
-            Minimalist, lightweight, privacy-first Android keyboard with native in-app Indonesian (`id-ID`) voice input, on-device text prediction, and private clipboard.
-
-            v1.2.0 is the full-project audit release: learned-word wipes now rebuild the in-memory engine immediately, the keyboard survives a failed Rust library load with Kotlin fallbacks, clipboard items cross JNI length-prefixed (pin support included), dead SpeechRecognizer code is removed, and a11y nodes cover every key and suggestion. New: emoji page, paged suggestion strip, key sound + haptic intensity, one-handed mode, per-app keyboard height, TalkBack support, and a hardened CI (SHA-pinned actions, Dependabot, fmt/clippy/audit gates, JNI symbol-parity check, locked Cargo dependencies).
-
-            - Signed with the standard AOSP `testkey` (`a40da80a59d170caa950cf15c18c454d47a39b26989d8b640ecd745ba71bf5dc`)
-            - Zero background network traffic or telemetry
+          body_path: ${{ steps.pkg.outputs.body_path }}
           files: |
             ${{ steps.pkg.outputs.apk }}
             ${{ steps.pkg.outputs.sha }}

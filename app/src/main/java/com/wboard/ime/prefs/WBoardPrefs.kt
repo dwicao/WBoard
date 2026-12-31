@@ -232,15 +232,6 @@ class WBoardPrefs(context: Context) {
         get() = prefs.getBoolean(KEY_VOICE_ENABLED, true)
         set(value) = prefs.edit().putBoolean(KEY_VOICE_ENABLED, value).apply()
 
-    /**
-     * When true, enforces on-device recognition on Android 12+ without fallback.
-     * Defaults to false (Prefer Offline with automatic fallback) so Indonesian voice
-     * works out-of-the-box even if an offline id-ID pack is not yet downloaded.
-     */
-    var voiceStrictOffline: Boolean
-        get() = prefs.getBoolean(KEY_VOICE_STRICT_OFFLINE, false)
-        set(value) = prefs.edit().putBoolean(KEY_VOICE_STRICT_OFFLINE, value).apply()
-
     var voicePunctuationEnabled: Boolean
         get() = prefs.getBoolean(KEY_VOICE_PUNCTUATION, true)
         set(value) = prefs.edit().putBoolean(KEY_VOICE_PUNCTUATION, value).apply()
@@ -281,7 +272,6 @@ class WBoardPrefs(context: Context) {
         private const val KEY_DOUBLE_SPACE_PERIOD = "double_space_period"
         private const val KEY_LEARN_WORDS = "learn_words"
         private const val KEY_VOICE_ENABLED = "voice_enabled"
-        private const val KEY_VOICE_STRICT_OFFLINE = "voice_strict_offline"
         private const val KEY_VOICE_PUNCTUATION = "voice_punctuation"
         private const val KEY_CLIPBOARD_ENABLED = "clipboard_enabled"
         private const val KEY_CLIPBOARD_HISTORY = "clipboard_history"
