@@ -13,13 +13,16 @@ use wboard_core::prediction::IndonesianPredictionEngine;
 // for the baseline run). Raise-only: never lower to make a run pass.
 // Baseline (pre-expansion): nextword top1 0.0283 / top3 0.0897,
 // nextword2 top1 0.0262 / top3 0.0890, completion top3 0.4688.
-// Current measured: top1 0.0349 / 0.0356, top3 0.0897 / 0.0859,
-// completion 0.4733 — thresholds sit just below measured values.
-const NEXTWORD_TOP1_MIN: f64 = 0.032;
-const NEXTWORD_TOP3_MIN: f64 = 0.088;
-const NEXTWORD2_TOP1_MIN: f64 = 0.033;
-const NEXTWORD2_TOP3_MIN: f64 = 0.084;
-const COMPLETION_TOP3_MIN: f64 = 0.465;
+// v1.3.x (template corpus): top1 0.0349 / 0.0356, top3 0.0897 / 0.0859,
+// completion 0.4733.
+// v1.4.0 (real Indonesian corpus, 78k unigrams / 5.5k bigram / 12k trigram):
+// nextword top1 0.0652 / top3 0.1265, nextword2 top1 0.0691 / top3 0.1319,
+// completion top1 0.1222 / top3 0.5575.
+const NEXTWORD_TOP1_MIN: f64 = 0.060;
+const NEXTWORD_TOP3_MIN: f64 = 0.120;
+const NEXTWORD2_TOP1_MIN: f64 = 0.064;
+const NEXTWORD2_TOP3_MIN: f64 = 0.125;
+const COMPLETION_TOP3_MIN: f64 = 0.545;
 
 // Timing budgets (debug-profile CI numbers; generous headroom over
 // measured values for shared-runner noise — regression tripwires, not
